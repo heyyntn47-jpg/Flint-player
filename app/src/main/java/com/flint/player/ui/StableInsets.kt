@@ -12,7 +12,10 @@ import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import com.flint.player.data.Prefs
 
 /**
@@ -47,3 +50,12 @@ fun stableBottomInsets(): WindowInsets =
 fun stableBottomAndSideInsets(): WindowInsets =
     WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+
+
+/**
+ * Keeps content clear of a notch or punch hole, unless "Notch padding" is switched off in the
+ * playback settings. Then the content runs right up to the screen edge.
+ */
+fun Modifier.notchPadding(): Modifier = composed {
+    if (Prefs.notchPadding) Modifier.displayCutoutPadding() else Modifier
+}

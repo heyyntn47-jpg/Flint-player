@@ -6,9 +6,11 @@ labels: bug
 
 **What happened?**
 
+**Flint version** (Settings > About)
+
 **Device and Android version**
 
-**The file** (container, video codec, audio codec; for network files: SMB, FTP or SFTP)
+**The file** (container, video codec, audio codec; for network files: SMB, FTP, SFTP, NFS or WebDAV; for music: format and where it plays)
 
 **Decoder mode** (Auto / Software / Hardware+)
 

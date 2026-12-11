@@ -3,6 +3,8 @@
 
 package com.flint.player.player
 
+import com.flint.player.network.NetworkStore
+import com.flint.player.network.NetworkAuth
 import android.Manifest
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -47,9 +49,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.flint.player.ui.EngineLoading
+import com.flint.player.ui.notchPadding
 import com.flint.player.data.FlintData
 import com.flint.player.data.MediaEntry
 import com.flint.player.data.Prefs
@@ -294,6 +298,16 @@ private fun PlayerScreen(
         ActivityResultContracts.RequestPermission()
     ) { }
 
+    // The seekbar reads frames from whatever is playing to preview the spot being dragged to
+    LaunchedEffect(engine.currentIndex, engine.currentUri) {
+        clock.previewSource = engine.currentUri?.let { raw ->
+            val uri = Uri.parse(raw)
+            if (uri.scheme == "http" || uri.scheme == "https") {
+                Uri.parse(NetworkAuth.playable(raw, NetworkStore.servers))
+            } else uri
+        }
+    }
+
     // ---------- Helpers ----------
 
     fun showHud(text: String) = messageHud.show(text)
@@ -331,6 +345,7 @@ private fun PlayerScreen(
 
     fun cycleAspect() {
         aspect = AspectMode.entries[(aspect.ordinal + 1) % AspectMode.entries.size]
+        engine.rememberAspect(aspect.ordinal)
         showHud("Aspect: ${aspect.label}")
     }
 
@@ -470,22 +485,44 @@ private fun PlayerScreen(
         )
     }
 
+    // ASS/SSA drawing is chosen when the video opens, so it reopens at the same spot
+    fun changeAssNative(on: Boolean) {
+        if (on == Prefs.assNative) return
+        Prefs.set(Prefs.ASS_NATIVE, on)
+        saveProgress()
+        engine.reopenCurrent()
+        showHud(if (on) "ASS/SSA: native styling" else "ASS/SSA: plain text")
+    }
+
     fun addSubtitle(picked: Uri) {
         val name = resolveTitle(context, picked)
         showHud("Reading subtitle…")
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
-                SubtitleImport.import(context, picked, name, engine.duration())
+                SubtitleImport.import(context, picked, name, engine.duration(), Prefs.assNative)
             }
             when (outcome) {
                 is SubtitleImport.Outcome.Ok -> {
                     if (engine.addSubtitle(outcome.imported.uri)) {
-                        showHud("Subtitle on")
+                        showHud(if (outcome.imported.styled) "Subtitle on (ASS styling kept)" else "Subtitle on")
                     } else {
                         showHud("The player couldn't load that subtitle")
                     }
                 }
                 is SubtitleImport.Outcome.Fail -> showHud(outcome.reason)
+            }
+        }
+    }
+
+    // A subtitle found with "Search online": download it, then load it like a picked file
+    fun addOnlineSubtitle(result: OnlineSubtitles.Result) {
+        showHud("Downloading subtitle…")
+        scope.launch {
+            val file = withContext(Dispatchers.IO) { OnlineSubtitles.download(context, result) }
+            if (file == null) {
+                showHud("Couldn't download that subtitle")
+            } else {
+                addSubtitle(Uri.fromFile(file))
             }
         }
     }
@@ -508,6 +545,13 @@ private fun PlayerScreen(
         engine.setSpeed(Prefs.defaultSpeed)
         val start = firstIndex.coerceIn(0, queue.lastIndex)
         engine.load(queue, start, resumeFor(queue[start].uri))
+    }
+
+    // Each video comes back with the aspect it was last watched in
+    LaunchedEffect(engine.currentUri) {
+        engine.rememberedAspect(engine.currentUri)?.let { saved ->
+            AspectMode.entries.getOrNull(saved)?.let { aspect = it }
+        }
     }
 
     DisposableEffect(engine) {
@@ -591,15 +635,17 @@ private fun PlayerScreen(
     }
 
     // A-B repeat: when playback reaches B, jump back to A
+    // Only polls while a loop is actually set, so there are no idle wake-ups otherwise
     LaunchedEffect(engine) {
-        while (true) {
-            delay(80)
-            val a = clock.loopA
-            val b = clock.loopB
-            if (a >= 0L && b > a && engine.isPlaying && engine.position() >= b) {
-                engine.seekTo(a)
-                clock.position = a
-                delay(250) // give the jump time to land before checking again
+        snapshotFlow { clock.loopActive }.collectLatest { active ->
+            while (active) {
+                delay(80)
+                val a = clock.loopA
+                if (engine.isPlaying && engine.position() >= clock.loopB) {
+                    engine.seekTo(a)
+                    clock.position = a
+                    delay(250) // give the jump time to land before checking again
+                }
             }
         }
     }
@@ -611,15 +657,26 @@ private fun PlayerScreen(
         zoom.reset()
     }
 
-    // Seekbar preview: when your finger pauses while scrubbing, jump to that spot
+    // Seekbar preview: when your finger pauses while scrubbing, jump to that spot.
+    // Only when it moved a good way from the last jump, so the decoder isn't flushed over and over.
     LaunchedEffect(engine) {
+        var lastLive = -1L
         snapshotFlow { scrubTarget }.collectLatest { target ->
-            if (target >= 0L) {
-                delay(150)
-                engine.seekTo(target)
+            if (target < 0L) {
+                lastLive = -1L
+            } else {
+                delay(250)
+                if (lastLive < 0L || abs(target - lastLive) >= 1_000L) {
+                    lastLive = target
+                    engine.seekTo(target)
+                }
             }
         }
     }
+
+    // The color menu needs software decoding in Automatic mode; the engine switches it
+    val colorSheetOpen = sheetVisible && sheetKind == PlayerSheet.COLOR
+    LaunchedEffect(engine, colorSheetOpen) { engine.setColorSheetOpen(colorSheetOpen) }
 
     LaunchedEffect(engine, controlsVisible) {
         while (controlsVisible) {
@@ -736,6 +793,46 @@ private fun PlayerScreen(
         }
     }
 
+    // The system can bring the bars back at any time: rotation, the volume panel, the
+    // notification shade, a dialog, coming back from the floating window. Hide them again
+    // every time that happens, since nobody else does while the player is on screen.
+    val reHideBars = remember {
+        {
+            if (PlayerSession.active) {
+                val c = WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+                c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                c.hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+    DisposableEffect(activity) {
+        val decor = activity.window.decorView
+        val focusListener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+            if (hasFocus) {
+                reHideBars()
+                decor.postDelayed({ reHideBars() }, 150)
+            }
+        }
+        decor.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+        val resumeObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) reHideBars()
+        }
+        activity.lifecycle.addObserver(resumeObserver)
+        onDispose {
+            decor.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
+            activity.lifecycle.removeObserver(resumeObserver)
+        }
+    }
+    val screenOrientation = LocalConfiguration.current.orientation
+    LaunchedEffect(screenOrientation, inPip) {
+        if (inPip) return@LaunchedEffect
+        reHideBars()
+        delay(150)
+        reHideBars()
+        delay(500)
+        reHideBars()
+    }
+
     BackHandler(enabled = locked) { showUnlock = true }
     BackHandler(enabled = sheetVisible) { sheetVisible = false }
 
@@ -784,7 +881,7 @@ private fun PlayerScreen(
                         zoom = zoom,
                         onFinished = { scale -> showHud(if (scale <= 1f) "Zoom reset" else "Zoom ${zoomLabel(scale)}") }
                     )
-                    .pointerInput(locked, Prefs.gestureDoubleTap) {
+                    .pointerInput(locked, Prefs.gestureDoubleTap, Prefs.gestureHoldSpeed) {
                         val doubleTap: (Offset) -> Unit = { offset ->
                             if (!locked) {
                                 val third = size.width / 3f
@@ -797,6 +894,23 @@ private fun PlayerScreen(
                             }
                         }
                         detectTapGestures(
+                            // Press and hold plays at 2x until the finger lifts, like in most players
+                            onPress = {
+                                if (!locked && Prefs.gestureHoldSpeed) {
+                                    val lifted = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                        tryAwaitRelease()
+                                    }
+                                    if (lifted == null) {
+                                        val before = engine.speed
+                                        engine.setSpeed(2f)
+                                        showHud("2x speed")
+                                        tryAwaitRelease()
+                                        engine.setSpeed(before)
+                                    }
+                                }
+                            },
+                            // Present so that lifting the finger after a hold does not count as a tap
+                            onLongPress = { },
                             onTap = {
                                 if (locked) {
                                     showUnlock = !showUnlock
@@ -927,6 +1041,7 @@ private fun PlayerScreen(
                     castName = engine.castName,
                     pipSupported = pipSupported,
                     sleepActive = sleep.active,
+                    colorActive = !engine.colorAdjust.isDefault,
                     onBack = { activity.onBackPressedDispatcher.onBackPressed() },
                     onPlayPause = { engine.togglePlay(); touch() },
                     onPrevious = { engine.previous(); touch() },
@@ -958,6 +1073,8 @@ private fun PlayerScreen(
                     onSleep = { openSheet(PlayerSheet.SLEEP) },
                     onCast = { openSheet(PlayerSheet.CAST) },
                     onMixer = { openSheet(PlayerSheet.MIXER) },
+                    onColor = { openSheet(PlayerSheet.COLOR) },
+                    onInfo = { openSheet(PlayerSheet.INFO) },
                     onBackgroundPlay = { toggleBackgroundPlay(); touch() },
                     onDecoder = { openSheet(PlayerSheet.DECODER) },
                     onPip = { enterPip() },
@@ -1014,7 +1131,7 @@ private fun PlayerScreen(
                 iconFor = ::volumeIcon,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .displayCutoutPadding()
+                    .notchPadding()
                     .padding(start = 24.dp)
             )
             GestureSlider(
@@ -1022,7 +1139,7 @@ private fun PlayerScreen(
                 iconFor = ::brightnessIcon,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .displayCutoutPadding()
+                    .notchPadding()
                     .padding(end = 24.dp)
             )
 
@@ -1044,7 +1161,7 @@ private fun PlayerScreen(
                     pressedTint = scheme.onTertiaryContainer,
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .displayCutoutPadding()
+                        .notchPadding()
                         .padding(24.dp)
                 )
             }
@@ -1064,7 +1181,7 @@ private fun PlayerScreen(
                 hud = messageHud,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .displayCutoutPadding()
+                    .notchPadding()
                     .padding(top = 28.dp)
             )
 
@@ -1072,7 +1189,8 @@ private fun PlayerScreen(
             BottomPill(
                 visible = sheetVisible,
                 page = sheetKind,
-                onDismiss = { sheetVisible = false }
+                onDismiss = { sheetVisible = false },
+                dim = sheetKind != PlayerSheet.COLOR
             ) { page ->
                 // The glass UI opens each page straight from its own button, so there is no menu to go back to
                 if (page != PlayerSheet.MENU && Prefs.playerUi != 1) {
@@ -1087,6 +1205,7 @@ private fun PlayerScreen(
                             .getOrElse(Prefs.decoderMode) { "Automatic" },
                         castName = engine.castName,
                         pipSupported = pipSupported,
+                        colorActive = !engine.colorAdjust.isDefault,
                         sleep = sleep,
                         onQueue = { sheetKind = PlayerSheet.QUEUE },
                         onAudio = { sheetKind = PlayerSheet.AUDIO },
@@ -1095,6 +1214,8 @@ private fun PlayerScreen(
                         onSleep = { sheetKind = PlayerSheet.SLEEP },
                         onCast = { sheetKind = PlayerSheet.CAST },
                         onMixer = { sheetKind = PlayerSheet.MIXER },
+                        onColor = { sheetKind = PlayerSheet.COLOR },
+                        onInfo = { sheetKind = PlayerSheet.INFO },
                         onBackgroundPlay = { toggleBackgroundPlay() },
                         onDecoder = { sheetKind = PlayerSheet.DECODER },
                         onPip = { enterPip() }
@@ -1104,9 +1225,13 @@ private fun PlayerScreen(
                         tracks = engine.subtitleList,
                         selectedId = engine.subtitleSelected,
                         delayMs = engine.subtitleDelayMs,
+                        assNative = Prefs.assNative,
+                        videoTitle = engine.title,
                         onSelect = { engine.selectSubtitle(it) },
                         onDelayChange = { engine.setSubtitleDelay(it) },
+                        onAssNative = { changeAssNative(it) },
                         onAddFile = { subtitlePicker.launch(arrayOf("*/*")) },
+                        onOnlinePick = { addOnlineSubtitle(it) },
                         onDone = { sheetVisible = false }
                     )
                     PlayerSheet.AUDIO -> AudioSheet(
@@ -1134,6 +1259,12 @@ private fun PlayerScreen(
                     )
                     PlayerSheet.MIXER -> MixerSheet(engine)
                     PlayerSheet.CAST -> CastSheet(engine)
+                    PlayerSheet.COLOR -> ColorSheet(
+                        adjust = engine.colorAdjust,
+                        onChange = { engine.updateColorAdjust(it) },
+                        onReset = { engine.resetColorAdjust() }
+                    )
+                    PlayerSheet.INFO -> MediaInfoSheet(engine)
                 }
             }
         }

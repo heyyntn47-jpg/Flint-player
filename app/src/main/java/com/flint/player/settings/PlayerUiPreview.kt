@@ -151,10 +151,3 @@ private fun DrawScope.playTriangle(cx: Float, cy: Float, r: Float, color: Color)
     }
     drawPath(path, color)
 }
-
-private fun DrawScope.glassRect(
-    topLeft: Offset, size: Size, radius: Float, fill: Color, border: Color, dp: Float
-) {
-    drawRoundRect(fill, topLeft, size, CornerRadius(radius))
-    drawRoundRect(border, topLeft, size, CornerRadius(radius), style = Stroke(dp))
-}

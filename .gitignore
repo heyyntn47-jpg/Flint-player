@@ -14,3 +14,14 @@ keystore.properties
 captures/
 *.iml
 .kotlin/
+
+# Base64 copy of the keystore made for the KEYSTORE_BASE64 secret
+*.b64
+
+# Build leftovers
+*.aab
+*.ap_
+.externalNativeBuild/
+.cxx/
+/app/release/
+/app/debug/

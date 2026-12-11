@@ -1,0 +1,7 @@
+Flint 1.2
+• New Music tab: library, playlists, now playing, background play
+• Three home screen widgets
+• WebDAV servers next to SMB, FTP, SFTP and NFS
+• Online subtitle search, seekbar previews, media info, picture adjustments
+• Welcome flow, new Videos / Music / Explore layout
+• Android 17 local network permission

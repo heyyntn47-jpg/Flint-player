@@ -16,6 +16,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +36,8 @@ import com.flint.player.home.HomeScreen
 import com.flint.player.player.LibVlcProvider
 import com.flint.player.player.FlintPlayer
 import com.flint.player.settings.SettingsScreen
+import com.flint.player.music.MusicPlayer
+import android.provider.OpenableColumns
 
 const val HOME_ROUTE = "home"
 const val SETTINGS_ROUTE = "settings"
@@ -45,6 +52,11 @@ fun playerRoute(uri: Uri): String =
 
 fun playlistRoute(id: String, index: Int): String =
     "player?$ARG_PLAYLIST=${Uri.encode(id)}&$ARG_INDEX=$index"
+
+/** Keeps pages clear of a notch on the side in landscape. Not used by the player. */
+@Composable
+private fun sideCutout(): WindowInsets =
+    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
 
 @Composable
 fun FlintNavHost(
@@ -63,13 +75,23 @@ fun FlintNavHost(
             FlintData.removeHistory(uri.toString())
             return
         }
+        MusicPlayer.pauseAndRelease()
         LibVlcProvider.warmUp(activity)
         navController.navigate(playerRoute(uri)) { popUpTo(HOME_ROUTE) }
     }
 
     LaunchedEffect(incomingUri) {
         incomingUri?.let {
-            openVideo(it)
+            val type = runCatching { activity.contentResolver.getType(it) }.getOrNull()
+            if (type != null && type.startsWith("audio/")) {
+                val name = runCatching {
+                    activity.contentResolver.query(it, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                }.getOrNull() ?: it.lastPathSegment ?: "Audio"
+                MusicPlayer.playUri(activity, it, name.substringBeforeLast('.'))
+            } else {
+                openVideo(it)
+            }
             onIncomingHandled()
         }
     }
@@ -115,18 +137,23 @@ fun FlintNavHost(
         }
     ) {
         composable(HOME_ROUTE) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(sideCutout())) {
             HomeScreen(
                 onOpenVideo = { uri -> openVideo(uri) },
                 onPlayPlaylist = { id, index ->
+                    MusicPlayer.pauseAndRelease()
                     LibVlcProvider.warmUp(activity)
                     navController.navigate(playlistRoute(id, index)) { popUpTo(HOME_ROUTE) }
                 },
                 onOpenSettings = { navController.navigate(SETTINGS_ROUTE) }
             )
+            }
         }
 
         composable(SETTINGS_ROUTE) {
-            SettingsScreen(onBack = { navController.popBackStack() })
+            Box(Modifier.fillMaxSize().windowInsetsPadding(sideCutout())) {
+                SettingsScreen(onBack = { navController.popBackStack() })
+            }
         }
 
         composable(

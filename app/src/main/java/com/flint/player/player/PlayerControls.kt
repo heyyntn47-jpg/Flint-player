@@ -4,6 +4,7 @@
 package com.flint.player.player
 
 import com.flint.player.ui.MiddleEllipsisText
+import com.flint.player.ui.notchPadding
 import com.flint.player.data.Prefs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
@@ -61,7 +62,7 @@ enum class AspectMode(val label: String) {
     CROP("Crop")
 }
 
-enum class PlayerSheet { MENU, SPEED, SUBTITLES, AUDIO, QUEUE, DECODER, SLEEP, MIXER, CAST }
+enum class PlayerSheet { MENU, SPEED, SUBTITLES, AUDIO, QUEUE, DECODER, SLEEP, MIXER, CAST, COLOR, INFO }
 
 internal fun speedLabel(speed: Float): String =
     speed.toString().trimEnd('0').trimEnd('.')
@@ -143,7 +144,7 @@ fun PlayerControls(
                             listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)
                         )
                     )
-                    .displayCutoutPadding()
+                    .notchPadding()
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -240,7 +241,7 @@ fun PlayerControls(
                             listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))
                         )
                     )
-                    .displayCutoutPadding()
+                    .notchPadding()
                     .padding(start = 20.dp, end = 12.dp, top = 28.dp, bottom = 8.dp)
             ) {
                 Row(

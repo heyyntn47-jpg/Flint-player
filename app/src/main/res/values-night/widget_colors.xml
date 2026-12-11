@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="w_surface">#141218</color>
+    <color name="w_surface_high">#2B2930</color>
+    <color name="w_on_surface">#E6E0E9</color>
+    <color name="w_on_surface_variant">#CAC4D0</color>
+    <color name="w_primary">#D0BCFF</color>
+    <color name="w_on_primary">#381E72</color>
+    <color name="w_container">#4A4458</color>
+    <color name="w_on_container">#E8DEF8</color>
+</resources>

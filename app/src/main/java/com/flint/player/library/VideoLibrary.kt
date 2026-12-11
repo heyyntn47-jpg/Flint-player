@@ -6,17 +6,39 @@ package com.flint.player.library
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.flint.player.ui.EmptyPlaceholder
 import com.flint.player.ui.ExpressiveButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -153,12 +175,54 @@ fun rememberVideoLibrary(): VideoLibraryState {
     )
 }
 
+/**
+ * Shown only if access was refused in the welcome pages (or later in system settings). It is a
+ * small notice, not a page: the welcome flow already did the asking.
+ */
 @Composable
 fun PermissionPrompt(onRequest: () -> Unit) {
-    EmptyPlaceholder(
-        icon = Icons.Filled.VideoLibrary,
-        title = "Find your videos",
-        subtitle = "Allow access so the videos on this device show up here.",
-        action = { ExpressiveButton(text = "Allow access", onClick = onRequest) }
-    )
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier
+                .widthIn(max = 420.dp)
+                .clip(RoundedCornerShape(32.dp))
+                .background(scheme.errorContainer)
+                .padding(24.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Lock, contentDescription = null, tint = scheme.onErrorContainer)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    "Videos are hidden",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onErrorContainer
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Flint can't see this device's media. Allow it again, or switch it on in system settings.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onErrorContainer
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ExpressiveButton(text = "Allow", onClick = onRequest)
+                ExpressiveButton(
+                    text = "Settings",
+                    plain = true,
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
 }

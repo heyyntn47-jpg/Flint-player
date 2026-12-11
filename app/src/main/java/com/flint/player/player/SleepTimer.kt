@@ -66,11 +66,12 @@ fun SleepTimerSheet(
     sleep: SleepTimerState,
     onMinutes: (Int) -> Unit,
     onEndOfVideo: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    endLabel: String = "After this video"
 ) {
     val scheme = MaterialTheme.colorScheme
     val status = when {
-        sleep.endOfVideo -> "After this video"
+        sleep.endOfVideo -> endLabel
         sleep.endAtMs > 0L -> "Stops in ${formatDuration(sleep.remainingMs)}"
         else -> "Off"
     }
@@ -93,7 +94,7 @@ fun SleepTimerSheet(
     Spacer(Modifier.height(12.dp))
 
     ExpressiveButton(
-        text = "After this video",
+        text = endLabel,
         onClick = onEndOfVideo,
         icon = Icons.Rounded.SkipNext,
         tonal = !sleep.endOfVideo,

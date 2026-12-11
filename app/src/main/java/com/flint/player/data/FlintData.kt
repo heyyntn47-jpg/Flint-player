@@ -71,7 +71,19 @@ object FlintData {
 
     // ---------- Playlists ----------
 
-    fun playlist(id: String): Playlist? = playlists.firstOrNull { it.id == id }
+    /** Id of the temporary queue used by "Play all" and "Shuffle". It is never saved or listed. */
+    const val QUEUE_ID = "__queue__"
+    private var tempQueue: List<MediaEntry> = emptyList()
+
+    /** Sets the temporary queue and returns the id to open the player with. */
+    fun setQueue(entries: List<MediaEntry>): String {
+        tempQueue = entries
+        return QUEUE_ID
+    }
+
+    fun playlist(id: String): Playlist? =
+        if (id == QUEUE_ID) Playlist(QUEUE_ID, "Queue", tempQueue)
+        else playlists.firstOrNull { it.id == id }
 
     fun createPlaylist(name: String): Playlist {
         val playlist = Playlist(UUID.randomUUID().toString(), name.trim().ifEmpty { "Untitled" }, emptyList())

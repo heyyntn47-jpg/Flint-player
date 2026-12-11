@@ -3,6 +3,8 @@
 
 package com.flint.player.player
 
+import com.flint.player.ui.ExpressiveToggle
+import com.flint.player.ui.ExpressiveSlider
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -14,8 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -44,89 +44,23 @@ fun MixerSheet(engine: VlcEngine) {
     val scheme = MaterialTheme.colorScheme
 
     // ----- Equalizer -----
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = "Equalizer",
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-        Switch(checked = engine.eqEnabled, onCheckedChange = { engine.setEqEnabled(it) })
-    }
-
-    if (engine.eqPresetNames.isNotEmpty()) {
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            engine.eqPresetNames.forEachIndexed { index, name ->
-                ExpressiveChip(
-                    label = name,
-                    selected = engine.eqEnabled && engine.eqPreset == index,
-                    onClick = { engine.applyEqPreset(index) }
-                )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-    }
-
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        engine.eqBands.forEachIndexed { index, db ->
-            EqBand(
-                label = engine.eqBandLabels.getOrElse(index) { "" },
-                value = db,
-                active = engine.eqEnabled,
-                onChange = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    engine.setEqBand(index, it)
-                },
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-
-    Spacer(Modifier.height(12.dp))
-    SheetHeader("Pre-amp", dbLabel(engine.eqPreamp))
-    Slider(
-        value = engine.eqPreamp,
-        onValueChange = { raw ->
-            val snapped = (raw * 2).roundToInt() / 2f
-            if (snapped != engine.eqPreamp) engine.setEqPreamp(snapped)
-        },
-        valueRange = -EQ_MAX_DB..EQ_MAX_DB
-    )
-    ExpressiveButton(
-        text = "Reset equalizer",
-        onClick = { engine.resetEq() },
-        icon = Icons.Rounded.Refresh,
-        tonal = true,
-        modifier = Modifier.fillMaxWidth()
+    EqualizerPanel(
+        enabled = engine.eqEnabled,
+        preamp = engine.eqPreamp,
+        bands = engine.eqBands,
+        preset = engine.eqPreset,
+        presetNames = engine.eqPresetNames,
+        bandLabels = engine.eqBandLabels,
+        onEnabled = { engine.setEqEnabled(it) },
+        onBand = { index, db -> engine.setEqBand(index, db) },
+        onPreamp = { engine.setEqPreamp(it) },
+        onPreset = { engine.applyEqPreset(it) },
+        onReset = { engine.resetEq() }
     )
 
     // ----- Volume boost -----
     Spacer(Modifier.height(20.dp))
-    SheetHeader("Volume boost", engine.boostPercent.toString() + "%")
-    Slider(
-        value = engine.boostPercent.toFloat(),
-        onValueChange = { raw ->
-            val snapped = (raw / 5f).roundToInt() * 5
-            if (snapped != engine.boostPercent) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                engine.setBoost(snapped)
-            }
-        },
-        valueRange = 100f..200f
-    )
-    if (engine.boostPercent > 150) {
-        Text(
-            text = "High boost can cause distortion",
-            style = MaterialTheme.typography.bodySmall,
-            color = scheme.onSurfaceVariant
-        )
-    }
+    VolumeBoostSection(percent = engine.boostPercent, onChange = { engine.setBoost(it) })
 
     // ----- Audio delay -----
     Spacer(Modifier.height(20.dp))
@@ -141,7 +75,7 @@ fun MixerSheet(engine: VlcEngine) {
         style = MaterialTheme.typography.bodySmall,
         color = scheme.onSurfaceVariant
     )
-    Slider(
+    ExpressiveSlider(
         value = delay.toFloat().coerceIn(-5_000f, 5_000f),
         onValueChange = { raw ->
             val snapped = (raw / 50f).roundToInt() * 50L
@@ -172,7 +106,116 @@ fun MixerSheet(engine: VlcEngine) {
         tonal = true,
         modifier = Modifier.fillMaxWidth()
     )
+
     Spacer(Modifier.height(8.dp))
+}
+
+/** Volume boost slider (100 to 200 percent), shared by the video and the music player. */
+@Composable
+internal fun VolumeBoostSection(percent: Int, onChange: (Int) -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    val scheme = MaterialTheme.colorScheme
+    SheetHeader("Volume boost", "$percent%")
+    ExpressiveSlider(
+        value = percent.toFloat(),
+        onValueChange = { raw ->
+            val snapped = (raw / 5f).roundToInt() * 5
+            if (snapped != percent) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onChange(snapped)
+            }
+        },
+        valueRange = 100f..200f
+    )
+    if (percent > 150) {
+        Text(
+            text = "High boost can cause distortion",
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant
+        )
+    }
+}
+
+/**
+ * The equalizer part of the mixer: on/off, presets, the ten bands, pre-amp and reset. It only
+ * draws and reports changes, so the video player and the music player share this one design.
+ */
+@Composable
+internal fun EqualizerPanel(
+    enabled: Boolean,
+    preamp: Float,
+    bands: List<Float>,
+    preset: Int,
+    presetNames: List<String>,
+    bandLabels: List<String>,
+    onEnabled: (Boolean) -> Unit,
+    onBand: (Int, Float) -> Unit,
+    onPreamp: (Float) -> Unit,
+    onPreset: (Int) -> Unit,
+    onReset: () -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Equalizer",
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        ExpressiveToggle(checked = enabled, onCheckedChange = onEnabled)
+    }
+
+    if (presetNames.isNotEmpty()) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            presetNames.forEachIndexed { index, name ->
+                ExpressiveChip(
+                    label = name,
+                    selected = enabled && preset == index,
+                    onClick = { onPreset(index) }
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        bands.forEachIndexed { index, db ->
+            EqBand(
+                label = bandLabels.getOrElse(index) { "" },
+                value = db,
+                active = enabled,
+                onChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onBand(index, it)
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+    SheetHeader("Pre-amp", dbLabel(preamp))
+    ExpressiveSlider(
+        value = preamp,
+        onValueChange = { raw ->
+            val snapped = (raw * 2).roundToInt() / 2f
+            if (snapped != preamp) onPreamp(snapped)
+        },
+        valueRange = -EQ_MAX_DB..EQ_MAX_DB
+    )
+    ExpressiveButton(
+        text = "Reset equalizer",
+        onClick = onReset,
+        icon = Icons.Rounded.Refresh,
+        tonal = true,
+        modifier = Modifier.fillMaxWidth()
+    )
 }
 
 /** One vertical equalizer band: tap or drag to set its gain. */
@@ -196,7 +239,6 @@ private fun EqBand(
     }
 
     val trackColor = scheme.surfaceContainerHighest
-    val fillColor = if (active) scheme.primary else scheme.outline
     val thumbColor = if (active) scheme.primary else scheme.outline
 
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {

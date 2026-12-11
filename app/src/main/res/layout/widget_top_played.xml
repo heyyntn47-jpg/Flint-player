@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="10dp" android:background="@drawable/widget_bg">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="40dp"
+        android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="8dp">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:maxLines="1" android:textSize="17sp" android:textStyle="bold"
+                android:textColor="@color/w_on_surface" android:text="@string/widget_top_title" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:maxLines="1" android:textSize="12sp"
+                android:textColor="@color/w_on_surface_variant" android:text="@string/widget_top_subtitle" />
+        </LinearLayout>
+        <ImageView android:id="@+id/w_play_all" android:layout_width="52dp" android:layout_height="36dp" android:padding="6dp" android:background="@drawable/widget_play_bg" android:src="@drawable/ic_w_play" android:tint="@color/w_on_primary" android:contentDescription="@string/widget_play_all" android:scaleType="fitCenter" />
+    </LinearLayout>
+
+        <LinearLayout android:id="@+id/w_row1" android:layout_width="match_parent" android:layout_height="48dp"
+            android:layout_marginTop="3dp" android:orientation="horizontal" android:gravity="center_vertical"
+            android:paddingStart="4dp" android:paddingEnd="10dp" android:background="@drawable/widget_tile_bg">
+            <TextView android:id="@+id/w_rank1" android:layout_width="26dp" android:layout_height="wrap_content"
+                android:gravity="center" android:textSize="14sp" android:textStyle="bold"
+                android:textColor="@color/w_primary" android:text="1" />
+            <ImageView android:id="@+id/w_art1" android:layout_width="38dp" android:layout_height="38dp"
+                android:scaleType="centerCrop" android:src="@drawable/widget_art_placeholder" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:layout_marginStart="10dp" android:layout_marginEnd="8dp" android:orientation="vertical">
+                <TextView android:id="@+id/w_title1" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:maxLines="1" android:ellipsize="end" android:textSize="14sp" android:textStyle="bold"
+                    android:textColor="@color/w_on_surface" />
+                <TextView android:id="@+id/w_artist1" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:maxLines="1" android:ellipsize="end" android:textSize="12sp"
+                    android:textColor="@color/w_on_surface_variant" />
+            </LinearLayout>
+            <TextView android:id="@+id/w_count1" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:paddingStart="8dp" android:paddingEnd="8dp" android:paddingTop="3dp" android:paddingBottom="3dp"
+                android:background="@drawable/widget_pill_bg" android:textSize="12sp" android:textStyle="bold"
+                android:textColor="@color/w_on_container" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/w_row2" android:layout_width="match_parent" android:layout_height="48dp"
+            android:layout_marginTop="3dp" android:orientation="horizontal" android:gravity="center_vertical"
+            android:paddingStart="4dp" android:paddingEnd="10dp" android:background="@drawable/widget_tile_bg">
+            <TextView android:id="@+id/w_rank2" android:layout_width="26dp" android:layout_height="wrap_content"
+                android:gravity="center" android:textSize="14sp" android:textStyle="bold"
+                android:textColor="@color/w_primary" android:text="2" />
+            <ImageView android:id="@+id/w_art2" android:layout_width="38dp" android:layout_height="38dp"
+                android:scaleType="centerCrop" android:src="@drawable/widget_art_placeholder" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:layout_marginStart="10dp" android:layout_marginEnd="8dp" android:orientation="vertical">
+                <TextView android:id="@+id/w_title2" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:maxLines="1" android:ellipsize="end" android:textSize="14sp" android:textStyle="bold"
+                    android:textColor="@color/w_on_surface" />
+                <TextView android:id="@+id/w_artist2" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:maxLines="1" android:ellipsize="end" android:textSize="12sp"
+                    android:textColor="@color/w_on_surface_variant" />
+            </LinearLayout>
+            <TextView android:id="@+id/w_count2" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:paddingStart="8dp" android:paddingEnd="8dp" android:paddingTop="3dp" android:paddingBottom="3dp"
+                android:background="@drawable/widget_pill_bg" android:textSize="12sp" android:textStyle="bold"
+                android:textColor="@color/w_on_container" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/w_row3" android:layout_width="match_parent" android:layout_height="48dp"
+            android:layout_marginTop="3dp" android:orientation="horizontal" android:gravity="center_vertical"
+            android:paddingStart="4dp" android:paddingEnd="10dp" android:background="@drawable/widget_tile_bg">
+            <TextView android:id="@+id/w_rank3" android:layout_width="26dp" android:layout_height="wrap_content"
+                android:gravity="center" android:textSize="14sp" android:textStyle="bold"
+                android:textColor="@color/w_primary" android:text="3" />
+            <ImageView android:id="@+id/w_art3" android:layout_width="38dp" android:layout_height="38dp"
+                android:scaleType="centerCrop" android:src="@drawable/widget_art_placeholder" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:layout_marginStart="10dp" android:layout_marginEnd="8dp" android:orientation="vertical">
+                <TextView android:id="@+id/w_title3" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:maxLines="1" android:ellipsize="end" android:textSize="14sp" android:textStyle="bold"
+                    android:textColor="@color/w_on_surface" />
+                <TextView android:id="@+id/w_artist3" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:maxLines="1" android:ellipsize="end" android:textSize="12sp"
+                    android:textColor="@color/w_on_surface_variant" />
+            </LinearLayout>
+            <TextView android:id="@+id/w_count3" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:paddingStart="8dp" android:paddingEnd="8dp" android:paddingTop="3dp" android:paddingBottom="3dp"
+                android:background="@drawable/widget_pill_bg" android:textSize="12sp" android:textStyle="bold"
+                android:textColor="@color/w_on_container" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/w_row4" android:layout_width="match_parent" android:layout_height="48dp"
+            android:layout_marginTop="3dp" android:orientation="horizontal" android:gravity="center_vertical"
+            android:paddingStart="4dp" android:paddingEnd="10dp" android:background="@drawable/widget_tile_bg">
+            <TextView android:id="@+id/w_rank4" android:layout_width="26dp" android:layout_height="wrap_content"
+                android:gravity="center" android:textSize="14sp" android:textStyle="bold"
+                android:textColor="@color/w_primary" android:text="4" />
+            <ImageView android:id="@+id/w_art4" android:layout_width="38dp" android:layout_height="38dp"
+                android:scaleType="centerCrop" android:src="@drawable/widget_art_placeholder" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:layout_marginStart="10dp" android:layout_marginEnd="8dp" android:orientation="vertical">
+                <TextView android:id="@+id/w_title4" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:maxLines="1" android:ellipsize="end" android:textSize="14sp" android:textStyle="bold"
+                    android:textColor="@color/w_on_surface" />
+                <TextView android:id="@+id/w_artist4" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:maxLines="1" android:ellipsize="end" android:textSize="12sp"
+                    android:textColor="@color/w_on_surface_variant" />
+            </LinearLayout>
+            <TextView android:id="@+id/w_count4" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:paddingStart="8dp" android:paddingEnd="8dp" android:paddingTop="3dp" android:paddingBottom="3dp"
+                android:background="@drawable/widget_pill_bg" android:textSize="12sp" android:textStyle="bold"
+                android:textColor="@color/w_on_container" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/w_row5" android:layout_width="match_parent" android:layout_height="48dp"
+            android:layout_marginTop="3dp" android:orientation="horizontal" android:gravity="center_vertical"
+            android:paddingStart="4dp" android:paddingEnd="10dp" android:background="@drawable/widget_tile_bg">
+            <TextView android:id="@+id/w_rank5" android:layout_width="26dp" android:layout_height="wrap_content"
+                android:gravity="center" android:textSize="14sp" android:textStyle="bold"
+                android:textColor="@color/w_primary" android:text="5" />
+            <ImageView android:id="@+id/w_art5" android:layout_width="38dp" android:layout_height="38dp"
+                android:scaleType="centerCrop" android:src="@drawable/widget_art_placeholder" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:layout_marginStart="10dp" android:layout_marginEnd="8dp" android:orientation="vertical">
+                <TextView android:id="@+id/w_title5" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:maxLines="1" android:ellipsize="end" android:textSize="14sp" android:textStyle="bold"
+                    android:textColor="@color/w_on_surface" />
+                <TextView android:id="@+id/w_artist5" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:maxLines="1" android:ellipsize="end" android:textSize="12sp"
+                    android:textColor="@color/w_on_surface_variant" />
+            </LinearLayout>
+            <TextView android:id="@+id/w_count5" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:paddingStart="8dp" android:paddingEnd="8dp" android:paddingTop="3dp" android:paddingBottom="3dp"
+                android:background="@drawable/widget_pill_bg" android:textSize="12sp" android:textStyle="bold"
+                android:textColor="@color/w_on_container" />
+        </LinearLayout>
+
+    <TextView android:id="@+id/w_empty" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:visibility="gone" android:layout_marginTop="24dp" android:paddingStart="16dp" android:paddingEnd="16dp"
+        android:gravity="center" android:textSize="14sp" android:textColor="@color/w_on_surface_variant"
+        android:text="@string/widget_top_empty" />
+</LinearLayout>

@@ -3,6 +3,8 @@
 
 package com.flint.player.ui
 
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.border
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
@@ -56,9 +58,14 @@ fun PillButton(
         label = "pillCorner"
     )
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
+        targetValue = if (pressed) 0.92f else 1f,
         animationSpec = spring(dampingRatio = 0.4f, stiffness = 650f),
         label = "pillScale"
+    )
+    val stretch by animateFloatAsState(
+        targetValue = if (pressed) 1.04f else 1f,
+        animationSpec = spring(dampingRatio = 0.4f, stiffness = 650f),
+        label = "pillStretch"
     )
 
     Box(
@@ -74,7 +81,7 @@ fun PillButton(
                 onClick()
             }
             .graphicsLayer {
-                scaleX = scale
+                scaleX = scale * stretch
                 scaleY = scale
                 alpha = if (enabled) 1f else 0.38f
             }
@@ -118,8 +125,7 @@ fun ExpressiveDialog(
             shape = RoundedCornerShape(36.dp),
             color = scheme.surfaceContainerHigh,
             tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-            border = glassBorder()
+            shadowElevation = 0.dp
         ) {
             Column(
                 Modifier
@@ -259,4 +265,51 @@ fun EmptyPlaceholder(
             action()
         }
     }
+}
+
+/** Text field whose corners swell and whose ring lights up when focused. */
+@Composable
+fun ExpressiveTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    keyboardType: androidx.compose.ui.text.input.KeyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
+    hidden: Boolean = false
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val corner by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (focused) 28.dp else 16.dp,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 450f),
+        label = "fieldCorner"
+    )
+    val ring by androidx.compose.animation.animateColorAsState(
+        targetValue = if (focused) scheme.primary else Color.Transparent,
+        label = "fieldRing"
+    )
+    val shape = RoundedCornerShape(corner)
+
+    TextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+        singleLine = true,
+        shape = shape,
+        interactionSource = interaction,
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = scheme.surfaceContainerHighest,
+            unfocusedContainerColor = scheme.surfaceContainerHighest,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent
+        ),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        visualTransformation = if (hidden) androidx.compose.ui.text.input.PasswordVisualTransformation()
+        else androidx.compose.ui.text.input.VisualTransformation.None,
+        modifier = modifier
+            .fillMaxWidth()
+            .border(2.dp, ring, shape)
+    )
 }

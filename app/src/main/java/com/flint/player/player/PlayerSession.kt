@@ -9,6 +9,10 @@ package com.flint.player.player
  * keyboard or a system dialog appeared).
  */
 object PlayerSession {
-    @Volatile
-    var active = false
+    private val state = androidx.compose.runtime.mutableStateOf(false)
+
+    /** Also readable from Compose: the root page paints black while this is true. */
+    var active: Boolean
+        get() = state.value
+        set(value) { state.value = value }
 }

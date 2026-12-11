@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.input.pointer.pointerInput
 
 /**
@@ -57,8 +58,17 @@ fun ModalOverlay(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val host = LocalOverlayHost.current
     val token = remember { Any() }
 
+    // The overlay is drawn by a host elsewhere in the tree, so it would lose a theme that only
+    // wraps the place that opened it (the music player's extracted accent). Carry that theme along.
+    val colors = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    val shapes = MaterialTheme.shapes
     SideEffect {
-        host.put(token) { OverlayScrim(onDismiss, content) }
+        host.put(token) {
+            MaterialTheme(colorScheme = colors, typography = typography, shapes = shapes) {
+                OverlayScrim(onDismiss, content)
+            }
+        }
     }
     DisposableEffect(token) {
         onDispose { host.remove(token) }

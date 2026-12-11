@@ -52,6 +52,8 @@ object ThumbnailLoader {
     private val decodeDispatcher = pool("thumb-decode", 2, Thread.MIN_PRIORITY)   // heavy video decoding
     private val prewarmDispatcher = pool("thumb-prewarm", 1, Thread.MIN_PRIORITY) // background catch-up
 
+    private const val HEX = "0123456789abcdef"
+
     @Volatile
     private var thumbDir: File? = null
 
@@ -110,10 +112,14 @@ object ThumbnailLoader {
             it.mkdirs()
             thumbDir = it
         }
-        val name = MessageDigest.getInstance("SHA-1")
-            .digest(uri.toString().toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        return File(dir, "$name.jpg")
+        val digest = MessageDigest.getInstance("SHA-1").digest(uri.toString().toByteArray())
+        val name = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            name[i * 2] = HEX[v ushr 4]
+            name[i * 2 + 1] = HEX[v and 0x0F]
+        }
+        return File(dir, "${String(name)}.jpg")
     }
 
     private fun readDisk(file: File): Bitmap? {
@@ -125,11 +131,15 @@ object ThumbnailLoader {
     }
 
     private fun writeDisk(file: File, bitmap: Bitmap) {
+        // Written to a temporary file and renamed, so an app that is closed half way never leaves
+        // a broken picture behind that would show as a blank thumbnail
+        val tmp = File(file.parentFile, file.name + ".tmp")
         runCatching {
-            FileOutputStream(file).use { out ->
+            FileOutputStream(tmp).use { out ->
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out)
             }
-        }
+            if (!tmp.renameTo(file)) tmp.delete()
+        }.onFailure { runCatching { tmp.delete() } }
     }
 
     private fun decode(context: Context, uri: Uri): Bitmap? {
@@ -158,9 +168,19 @@ object ThumbnailLoader {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, uri)
-            val frame = retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: return null
+            // Some videos have no picture at one second (or in the first frame), so try a few spots
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            val spots = longArrayOf(1_000_000L, 0L, durationMs * 250L, durationMs * 500L)
+            var found: Bitmap? = null
+            for (spot in spots) {
+                found = runCatching {
+                    retriever.getFrameAtTime(spot, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.getFrameAtTime(spot, MediaMetadataRetriever.OPTION_CLOSEST)
+                }.getOrNull()
+                if (found != null) break
+            }
+            val frame = found ?: return null
             val width = 320
             val height = (frame.height * width / frame.width).coerceAtLeast(1)
             val scaled = Bitmap.createScaledBitmap(frame, width, height, true)

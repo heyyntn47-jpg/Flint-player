@@ -3,7 +3,15 @@
 
 package com.flint.player.ui
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -23,6 +31,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -43,9 +53,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.min
 
 /** Connected shapes for grouped lists: big corners on the ends, small in between. */
-fun segmentShape(index: Int, count: Int, outer: Dp = 24.dp, inner: Dp = 6.dp): Shape {
+fun segmentShape(index: Int, count: Int, outer: Dp = 28.dp, inner: Dp = 8.dp): Shape {
     val top = if (index == 0) outer else inner
     val bottom = if (index == count - 1) outer else inner
     return RoundedCornerShape(topStart = top, topEnd = top, bottomEnd = bottom, bottomStart = bottom)
@@ -173,7 +185,10 @@ fun ExpressiveButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
-    tonal: Boolean = false
+    tonal: Boolean = false,
+    outlined: Boolean = false,
+    plain: Boolean = false,
+    enabled: Boolean = true
 ) {
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
@@ -185,28 +200,50 @@ fun ExpressiveButton(
         animationSpec = spring(dampingRatio = 0.45f, stiffness = 500f),
         label = "buttonCorner"
     )
+    // Squash and stretch: wider and flatter while pressed, springing back past rest
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
+        targetValue = if (pressed) 0.92f else 1f,
         animationSpec = spring(dampingRatio = 0.4f, stiffness = 650f),
         label = "buttonScale"
     )
-    val container = if (tonal) scheme.secondaryContainer else scheme.primary
-    val content = if (tonal) scheme.onSecondaryContainer else scheme.onPrimary
+    val stretch by animateFloatAsState(
+        targetValue = if (pressed) 1.04f else 1f,
+        animationSpec = spring(dampingRatio = 0.4f, stiffness = 650f),
+        label = "buttonStretch"
+    )
+    val container = when {
+        outlined || plain -> Color.Transparent
+        tonal -> scheme.secondaryContainer
+        else -> scheme.primary
+    }
+    val content = when {
+        outlined || plain -> scheme.primary
+        tonal -> scheme.onSecondaryContainer
+        else -> scheme.onPrimary
+    }
+    val buttonShape = RoundedCornerShape(percent = corner.coerceIn(0, 50))
 
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button
+            ) {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
             .graphicsLayer {
-                scaleX = scale
+                scaleX = scale * stretch
                 scaleY = scale
+                alpha = if (enabled) 1f else 0.38f
             }
-            .clip(RoundedCornerShape(percent = corner.coerceIn(0, 50)))
+            .clip(buttonShape)
             .background(container)
-            .padding(horizontal = 20.dp),
+            .then(if (outlined) Modifier.border(1.5.dp, scheme.outline, buttonShape) else Modifier)
+            .padding(horizontal = if (plain) 16.dp else 22.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -255,12 +292,26 @@ fun ExpressiveChip(
             .background(container)
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        Text(
-            text = label,
-            color = content,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Medium
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AnimatedVisibility(
+                visible = selected,
+                enter = fadeIn() + expandHorizontally(spring(dampingRatio = 0.6f, stiffness = 500f)),
+                exit = fadeOut() + shrinkHorizontally()
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = content,
+                    modifier = Modifier.padding(end = 8.dp).size(18.dp)
+                )
+            }
+            Text(
+                text = label,
+                color = content,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium
+            )
+        }
     }
 }
 
@@ -289,11 +340,17 @@ fun ExpressiveSegmented(
             label = "segmentX"
         )
 
+        // The highlight stretches while it travels, then settles
+        val travel = min(abs((x - itemWidth * selectedIndex).value) / itemWidth.value, 1f)
         Box(
             Modifier
                 .offset(x = x)
                 .width(itemWidth)
                 .height(40.dp)
+                .graphicsLayer {
+                    scaleX = 1f + 0.10f * travel
+                    scaleY = 1f - 0.08f * travel
+                }
                 .clip(CircleShape)
                 .background(scheme.primary)
         )
@@ -371,11 +428,187 @@ fun ExpressiveSwitch(checked: Boolean, modifier: Modifier = Modifier) {
             .border(2.dp, border, CircleShape)
     ) {
         Box(
-            Modifier
+            modifier = Modifier
                 .align(Alignment.CenterStart)
                 .offset(x = thumbCenter - thumbSize / 2)
                 .size(thumbSize)
-                .background(thumb, CircleShape)
+                .background(thumb, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = track,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+
+/** Switch with a tappable wrapper: the thumb slides, grows and shows a check when on. */
+@Composable
+fun ExpressiveToggle(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .clickable(role = Role.Switch) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCheckedChange(!checked)
+            }
+    ) {
+        ExpressiveSwitch(checked)
+    }
+}
+
+/** Checkbox that morphs from a rounded square into a circle when ticked. Display only. */
+@Composable
+fun ExpressiveCheck(checked: Boolean, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val corner by animateIntAsState(
+        targetValue = if (checked) 50 else 28,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 500f),
+        label = "checkCorner"
+    )
+    val container by animateColorAsState(
+        targetValue = if (checked) scheme.primary else Color.Transparent,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 800f),
+        label = "checkContainer"
+    )
+    val edge by animateColorAsState(
+        targetValue = if (checked) scheme.primary else scheme.outline,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 800f),
+        label = "checkEdge"
+    )
+    val shape = RoundedCornerShape(percent = corner.coerceIn(0, 50))
+    Box(
+        modifier = modifier
+            .size(24.dp)
+            .clip(shape)
+            .background(container)
+            .border(2.dp, edge, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedVisibility(
+            visible = checked,
+            enter = androidx.compose.animation.scaleIn(spring(dampingRatio = 0.5f, stiffness = 500f)) + fadeIn(),
+            exit = androidx.compose.animation.scaleOut() + fadeOut()
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = scheme.onPrimary,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Slider whose thumb squeezes into a tall bar while you touch it. Drawn and handled here, so it
+ * takes the same value / range / finished arguments as the Material slider it replaces.
+ */
+@Composable
+fun ExpressiveSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    onValueChangeFinished: (() -> Unit)? = null
+) {
+    val scheme = MaterialTheme.colorScheme
+    var active by remember { mutableStateOf(false) }
+    val change by rememberUpdatedState(onValueChange)
+    val finished by rememberUpdatedState(onValueChangeFinished)
+
+    val thumbWidth by animateDpAsState(
+        targetValue = if (active) 5.dp else 20.dp,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 500f),
+        label = "sliderThumbWidth"
+    )
+    val thumbHeight by animateDpAsState(
+        targetValue = if (active) 44.dp else 20.dp,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 500f),
+        label = "sliderThumbHeight"
+    )
+    val span = valueRange.endInclusive - valueRange.start
+    val fraction = if (span > 0f) ((value - valueRange.start) / span).coerceIn(0f, 1f) else 0f
+    val pad = 10.dp
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .pointerInput(valueRange) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val padPx = pad.toPx()
+                    val room = (size.width - 2 * padPx).coerceAtLeast(1f)
+                    fun emit(x: Float) {
+                        val f = ((x - padPx) / room).coerceIn(0f, 1f)
+                        change(valueRange.start + f * (valueRange.endInclusive - valueRange.start))
+                    }
+                    active = true
+                    emit(down.position.x)
+                    down.consume()
+                    do {
+                        val event = awaitPointerEvent()
+                        val c = event.changes.firstOrNull() ?: break
+                        if (c.pressed) {
+                            emit(c.position.x)
+                            c.consume()
+                        }
+                    } while (c.pressed)
+                    active = false
+                    finished?.invoke()
+                }
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        val trackWidth = maxWidth - pad * 2
+        // Inactive track
+        Box(
+            Modifier
+                .padding(horizontal = pad)
+                .fillMaxWidth()
+                .height(10.dp)
+                .clip(CircleShape)
+                .background(scheme.surfaceContainerHighest)
+        )
+        // Active track
+        Box(
+            Modifier
+                .padding(start = pad)
+                .width(trackWidth * fraction)
+                .height(10.dp)
+                .clip(CircleShape)
+                .background(scheme.primary)
+        )
+        // Thumb
+        Box(
+            Modifier
+                .offset(x = pad + trackWidth * fraction - thumbWidth / 2)
+                .size(width = thumbWidth, height = thumbHeight)
+                .clip(CircleShape)
+                .background(scheme.primary)
         )
     }
+}
+
+/** Material 3's shape-morphing loading indicator, in the app's primary color. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ExpressiveLoader(
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp,
+    color: Color = MaterialTheme.colorScheme.primary
+) {
+    androidx.compose.material3.LoadingIndicator(modifier = modifier.size(size), color = color)
 }

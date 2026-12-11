@@ -21,12 +21,20 @@ Source code: https://github.com/heyyntn47-jpg/Flint-player
 | Activity Compose | 1.13.0 | Apache 2.0 | https://developer.android.com/jetpack/androidx/releases/activity |
 | Navigation Compose | 2.10.2 | Apache 2.0 | https://developer.android.com/jetpack/androidx/releases/navigation |
 | ProfileInstaller | 1.4.1 | Apache 2.0 | https://developer.android.com/jetpack/androidx/releases/profileinstaller |
+| OkHttp | 4.12.0 | Apache 2.0 | https://square.github.io/okhttp/ |
+| Okio (comes with OkHttp) | bundled | Apache 2.0 | https://square.github.io/okio/ |
 | Material Kolor | 5.0.0 | MIT | https://github.com/jordond/MaterialKolor |
 | Kotlin Coroutines | bundled | Apache 2.0 | https://github.com/Kotlin/kotlinx.coroutines |
 | Inter (font) | bundled | SIL OFL 1.1 | https://github.com/rsms/inter |
 | Poppins (font) | bundled | SIL OFL 1.1 | https://github.com/itfoundry/Poppins |
 
 Font license text: [licenses/FONTS.md](licenses/FONTS.md).
+
+## Web services
+
+| Service | Used for | Notes |
+|---|---|---|
+| OpenSubtitles REST search (`rest.opensubtitles.org`) | "Search online" in the subtitle sheet | Not bundled and not affiliated with Flint. Subtitles you download are subject to OpenSubtitles' terms. |
 
 ## libVLC and the GPL
 

@@ -3,6 +3,7 @@
 
 package com.flint.player.browse
 
+import com.flint.player.ui.ExpressiveLoader
 import com.flint.player.ui.MiddleEllipsisText
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -11,13 +12,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.flint.player.library.LocalPlayVideos
 import com.flint.player.library.PermissionPrompt
 import com.flint.player.library.SortField
 import com.flint.player.library.VideoItem
@@ -38,7 +39,15 @@ import com.flint.player.library.VideoRow
 import com.flint.player.library.ViewMode
 import com.flint.player.library.videoGridItems
 import com.flint.player.library.sortVideos
+import com.flint.player.music.MusicLibrary
+import com.flint.player.music.MusicPlayer
+import com.flint.player.music.Song
+import com.flint.player.music.SongRow
+import com.flint.player.music.rememberMusicPermission
 import com.flint.player.ui.EmptyPlaceholder
+import com.flint.player.ui.LocalSelection
+import com.flint.player.ui.SelectableArea
+import com.flint.player.ui.ShuffleTarget
 import com.flint.player.ui.pressItem
 import com.flint.player.ui.segmentShape
 
@@ -46,7 +55,8 @@ private data class FolderEntry(
     val name: String,
     val path: String,
     val videoCount: Int,
-    val isStorage: Boolean = false
+    val isStorage: Boolean = false,
+    val songCount: Int = 0
 )
 
 private val VOLUME_REGEX = Regex("^/storage/(emulated/\\d+|[^/]+)")
@@ -65,22 +75,41 @@ private fun displayPath(dir: String): String {
 private fun parentOf(dir: String): String? =
     if (volumeRoot(dir) == dir) null else dir.substringBeforeLast('/')
 
-private fun videoCountLabel(count: Int) = if (count == 1) "1 video" else "$count videos"
+private fun mediaCountLabel(videos: Int, songs: Int): String {
+    val v = if (videos == 1) "1 video" else "$videos videos"
+    val s = if (songs == 1) "1 song" else "$songs songs"
+    return when {
+        videos > 0 && songs > 0 -> "$v, $s"
+        songs > 0 -> s
+        else -> v
+    }
+}
 
-private fun listStorages(videos: List<VideoItem>): List<FolderEntry> =
-    videos.mapNotNull { volumeRoot(it.path) }
-        .groupingBy { it }
-        .eachCount()
-        .map { (root, count) -> FolderEntry(volumeName(root), root, count, isStorage = true) }
-        .sortedBy { it.name }
+private fun FolderEntry.label() = mediaCountLabel(videoCount, songCount)
 
-private fun listFolder(
-    videos: List<VideoItem>,
-    dir: String
-): Pair<List<FolderEntry>, List<VideoItem>> {
+private fun listStorages(videos: List<VideoItem>, songs: List<Song>): List<FolderEntry> {
+    val videoCounts = videos.mapNotNull { volumeRoot(it.path) }.groupingBy { it }.eachCount()
+    val songCounts = songs.mapNotNull { volumeRoot(it.path) }.groupingBy { it }.eachCount()
+    return (videoCounts.keys + songCounts.keys).map { root ->
+        FolderEntry(
+            volumeName(root), root, videoCounts[root] ?: 0,
+            isStorage = true, songCount = songCounts[root] ?: 0
+        )
+    }.sortedBy { it.name }
+}
+
+private class FolderContent(
+    val folders: List<FolderEntry>,
+    val videos: List<VideoItem>,
+    val songs: List<Song>
+)
+
+private fun listFolder(videos: List<VideoItem>, songs: List<Song>, dir: String): FolderContent {
     val prefix = "$dir/"
-    val subCounts = linkedMapOf<String, Int>()
+    val subVideos = linkedMapOf<String, Int>()
+    val subSongs = linkedMapOf<String, Int>()
     val direct = mutableListOf<VideoItem>()
+    val directSongs = mutableListOf<Song>()
 
     for (video in videos) {
         if (!video.path.startsWith(prefix)) continue
@@ -88,16 +117,27 @@ private fun listFolder(
         val slash = rest.indexOf('/')
         if (slash >= 0) {
             val sub = rest.substring(0, slash)
-            subCounts[sub] = (subCounts[sub] ?: 0) + 1
+            subVideos[sub] = (subVideos[sub] ?: 0) + 1
         } else {
             direct += video
         }
     }
+    for (song in songs) {
+        if (!song.path.startsWith(prefix)) continue
+        val rest = song.path.removePrefix(prefix)
+        val slash = rest.indexOf('/')
+        if (slash >= 0) {
+            val sub = rest.substring(0, slash)
+            subSongs[sub] = (subSongs[sub] ?: 0) + 1
+        } else {
+            directSongs += song
+        }
+    }
 
-    val folders = subCounts
-        .map { (name, count) -> FolderEntry(name, prefix + name, count) }
+    val folders = (subVideos.keys + subSongs.keys)
+        .map { name -> FolderEntry(name, prefix + name, subVideos[name] ?: 0, songCount = subSongs[name] ?: 0) }
         .sortedBy { it.name.lowercase() }
-    return folders to direct
+    return FolderContent(folders, direct, directSongs.sortedBy { it.title.lowercase() })
 }
 
 @Composable
@@ -106,52 +146,67 @@ fun BrowseTab(
     sortField: SortField,
     ascending: Boolean,
     viewMode: ViewMode,
-    onOpenVideo: (Uri) -> Unit,
-    onOpenNetwork: () -> Unit
+    onOpenVideo: (Uri) -> Unit
 ) {
     var currentDir by rememberSaveable { mutableStateOf<String?>(null) }
+    val selection = LocalSelection.current
+    val playVideos = LocalPlayVideos.current
+    // Music in the folders too, so a folder of songs can be browsed and shuffled like a video one
+    rememberMusicPermission()   // loads the song list when audio access is already granted
+    val songs = MusicLibrary.songs
 
-    BackHandler(enabled = currentDir != null) {
+    BackHandler(enabled = currentDir != null && !selection.active) {
         currentDir = currentDir?.let { parentOf(it) }
     }
+    LaunchedEffect(currentDir) { selection.clear() }
 
-    // Streaming needs no storage permission, so the Network entry also shows above the
-    // permission and "no videos" screens
-    val listShown = library.hasPermission && !library.loading && library.videos.isNotEmpty()
     Column(Modifier.fillMaxSize()) {
-    if (currentDir == null && !listShown) NetworkSection(onOpenNetwork)
+    ExplorerBar(
+        dir = currentDir,
+        onHome = { currentDir = null },
+        onUp = { currentDir = currentDir?.let { parentOf(it) } }
+    )
     Box(Modifier.weight(1f).fillMaxWidth()) {
         when {
             !library.hasPermission -> PermissionPrompt(onRequest = library.requestPermission)
-            library.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            library.videos.isEmpty() -> EmptyPlaceholder(
+            library.loading -> ExpressiveLoader(Modifier.align(Alignment.Center))
+            library.videos.isEmpty() && songs.isEmpty() -> EmptyPlaceholder(
                 icon = Icons.Filled.Folder,
-                title = "No videos found",
-                subtitle = "Folders that contain videos will show up here."
+                title = "No media found",
+                subtitle = "Folders that contain videos or music will show up here."
             )
             else -> {
                 val dir = currentDir
-                val (folders, files) = remember(library.videos, dir, sortField, ascending) {
+                val content = remember(library.videos, songs, dir, sortField, ascending) {
                     if (dir == null) {
-                        listStorages(library.videos) to emptyList<VideoItem>()
+                        FolderContent(listStorages(library.videos, songs), emptyList(), emptyList())
                     } else {
-                        val (subFolders, direct) = listFolder(library.videos, dir)
-                        subFolders to direct.sortVideos(sortField, ascending)
+                        val found = listFolder(library.videos, songs, dir)
+                        FolderContent(found.folders, found.videos.sortVideos(sortField, ascending), found.songs)
+                    }
+                }
+                val folders = content.folders
+                val files = content.videos
+                val songFiles = content.songs
+
+                // The floating shuffle button only exists in a folder that has media in it
+                if (dir != null && (files.isNotEmpty() || songFiles.isNotEmpty())) {
+                    ShuffleTarget {
+                        if (files.isNotEmpty()) playVideos(files, true)
+                        else MusicPlayer.playQueue(songFiles, 0, shuffled = true)
                     }
                 }
 
+                SelectableArea(
+                    Modifier.fillMaxSize(),
+                    all = {
+                        files.map { "v${it.id}" to it as Any } + songFiles.map { "s${it.id}" to it as Any }
+                    }
+                ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = 4.dp, bottom = 128.dp)
                 ) {
-                    if (dir == null) {
-                        item(key = "network") { NetworkSection(onOpenNetwork) }
-                    }
-                    if (dir != null) {
-                        item(key = "path") {
-                            PathBar(dir = dir, onUp = { currentDir = parentOf(dir) })
-                        }
-                    }
                     if (folders.isNotEmpty()) {
                         item(key = "folders-label") {
                             GroupLabel(if (dir == null) "Storage" else "Folders")
@@ -168,8 +223,8 @@ fun BrowseTab(
                                     row.forEach { folder ->
                                         FolderCard(
                                             title = folder.name,
-                                            subtitle = videoCountLabel(folder.videoCount),
-                                            onClick = { currentDir = folder.path },
+                                            subtitle = folder.label(),
+                                            onClick = { if (!selection.active) currentDir = folder.path },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -181,9 +236,9 @@ fun BrowseTab(
                                 EntryRow(
                                     icon = if (folder.isStorage) Icons.Filled.Storage else Icons.Filled.Folder,
                                     title = folder.name,
-                                    subtitle = videoCountLabel(folder.videoCount),
+                                    subtitle = folder.label(),
                                     shape = segmentShape(index, folders.size),
-                                    onClick = { currentDir = folder.path }
+                                    onClick = { if (!selection.active) currentDir = folder.path }
                                 )
                             }
                         }
@@ -202,23 +257,20 @@ fun BrowseTab(
                             }
                         }
                     }
+                    if (songFiles.isNotEmpty()) {
+                        item(key = "songs-label") { GroupLabel("Music") }
+                        itemsIndexed(songFiles, key = { _, song -> "song-${song.id}" }) { index, song ->
+                            SongRow(song, segmentShape(index, songFiles.size)) {
+                                MusicPlayer.playQueue(songFiles, index)
+                            }
+                        }
+                    }
+                }
                 }
             }
         }
     }
     }
-}
-
-@Composable
-private fun NetworkSection(onOpen: () -> Unit) {
-    GroupLabel("Network")
-    EntryRow(
-        icon = Icons.Filled.Dns,
-        title = "Network and streams",
-        subtitle = "Links, playlists, SMB, FTP, SFTP, NFS, UPnP / DLNA",
-        shape = segmentShape(0, 1),
-        onClick = onOpen
-    )
 }
 
 @Composable
@@ -233,45 +285,38 @@ private fun GroupLabel(text: String) {
 }
 
 @Composable
-private fun PathBar(dir: String, onUp: () -> Unit) {
+private fun ExplorerBar(dir: String?, onHome: () -> Unit, onUp: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val title = if (volumeRoot(dir) == dir) volumeName(dir) else dir.substringAfterLast('/')
-
+    val title = when {
+        dir == null -> "Storage"
+        volumeRoot(dir) == dir -> volumeName(dir)
+        else -> dir.substringAfterLast('/')
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .pressItem(shape = CircleShape, container = scheme.secondaryContainer, onClick = onUp)
-            .padding(start = 8.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(scheme.secondary),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Up",
-                tint = scheme.onSecondary
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column {
+        com.flint.player.ui.ChromeButton(Icons.Filled.Home, "Home", onHome)
+        Spacer(Modifier.width(8.dp))
+        com.flint.player.ui.ChromeButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onUp)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
             MiddleEllipsisText(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = scheme.onSecondaryContainer
+                color = scheme.onSurface
             )
-            MiddleEllipsisText(
-                text = displayPath(dir),
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSecondaryContainer,
-                minTail = 14
-            )
+            if (dir != null) {
+                MiddleEllipsisText(
+                    text = displayPath(dir),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    minTail = 14
+                )
+            }
         }
     }
 }

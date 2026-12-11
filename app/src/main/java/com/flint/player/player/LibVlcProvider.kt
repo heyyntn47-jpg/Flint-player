@@ -38,6 +38,9 @@ object LibVlcProvider {
     // very first launch nothing competes with libVLC while it sets itself up.
     private val readyGate = CompletableDeferred<Unit>()
 
+    /** True once libVLC has been built (or failed to). */
+    val isReady: Boolean get() = readyGate.isCompleted
+
     /** Waits until libVLC is ready, but never longer than [timeoutMs]. */
     suspend fun awaitReady(timeoutMs: Long) {
         if (readyGate.isCompleted) return

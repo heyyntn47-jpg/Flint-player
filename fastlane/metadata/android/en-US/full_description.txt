@@ -1,4 +1,4 @@
-Flint is a fast, modern video player for Android, powered by the libVLC engine and wrapped in a clean Jetpack Compose and Material 3 interface. It keeps VLC-grade playback and drops the clutter: gesture-first controls, a quick local library, no ads, no tracking and no accounts.
+Flint is a fast, modern video and music player for Android, powered by the libVLC engine and wrapped in a clean Jetpack Compose and Material 3 interface. It keeps VLC-grade playback and drops the clutter: gesture-first controls, a quick local library, no ads, no tracking and no accounts.
 
 PLAYBACK
 • Plays almost any container and codec libVLC can open (MP4, MKV, AVI, WebM, TS and more)
@@ -8,9 +8,11 @@ PLAYBACK
 • Queue with shuffle and repeat, resume where you left off
 • Picture-in-picture and background playback with a media notification
 • A-B repeat, pinch to zoom up to 5x, clean video screenshots
+• Seekbar previews, media info and picture adjustments
 
 SUBTITLES AND AUDIO
 • Embedded and external subtitles, auto-converted to SRT (WebVTT, ASS/SSA, TTML, SAMI, MicroDVD and more)
+• Online subtitle search, plus native ASS/SSA styling if you want it
 • Subtitle size, color and outline, shadow or box style
 • Multiple audio tracks, audio delay and subtitle delay
 • 10-band equalizer with presets, pre-amp and volume boost up to 200%
@@ -21,6 +23,12 @@ GESTURES
 • Screen lock against accidental touches
 • Sleep timer with a gentle fade-out
 
+MUSIC
+• Music library: tracks, artists, albums, playlists, liked and history
+• Now playing screen with album-art colors, queue, equalizer, speed and sleep timer
+• Background play with notification controls
+• Three home screen widgets: now playing, music bar and most played
+
 LIBRARY
 • Folder browsing and an all-videos view, with thumbnails cached off the main thread
 • Search, sorting, playlists and history
@@ -28,7 +36,7 @@ LIBRARY
 • Rename, share and delete from the context menu
 
 NETWORK
-• Save SMB, FTP, SFTP and NFS servers and play straight from your NAS, PC or router
+• Save SMB, FTP, SFTP, NFS and WebDAV servers and play straight from your NAS, PC or router
 • Finds SMB, NFS, FTP and UPnP / DLNA servers on your Wi-Fi
 • Open HTTP(S), HLS, DASH, RTSP, RTMP, MMS, UDP and RTP streams
 • Open M3U, PLS and XSPF playlists from the web
@@ -38,8 +46,8 @@ NETWORK
 LOOKS
 • Material 3 with dynamic color from your wallpaper, or any custom color
 • Dark, light and pure black themes
-• Material or Glass interface style
 • Classic or Glass player controls, 4 seekbar styles and 4 slider styles
+• Haptics, stretchy scrolling and a first-run welcome flow
 
 Flint is free and open source under the GPL v3. Source code and issue tracker: https://github.com/heyyntn47-jpg/Flint-player
 

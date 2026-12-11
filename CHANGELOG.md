@@ -4,9 +4,79 @@ All notable changes to Flint. Newest first.
 
 ## [Unreleased]
 
-- Added `LICENSE` (GPL v3), README refresh with real screenshots, Gradle wrapper, PR template
+### Build and release
+
+- GitHub Actions now publishes a release only when all four signing secrets are set. A tag `v*` makes a versioned release with both APKs (armeabi-v7a and arm64-v8a). Pushes to `main` refresh a rolling `latest` release. Both are normal releases, only APKs are attached. Without the secrets, a push to `main` still refreshes the `debug-latest` pre-release with zipped, debug-signed APKs, as before.
+- The build fails if a release tag does not match `versionName`.
+- README and `docs/RELEASING.md` brought in line with the workflow; the README no longer links to screenshots that are not in the repo.
+
+## [1.2]
+
+Version code 2. This release covers everything since 1.0.
+
+### Music
+
+Flint is now a music player as well as a video player.
+
+| Area | What's there |
+| ---- | ------------ |
+| Library | New **Music** tab built from the audio on the phone (`READ_MEDIA_AUDIO`): Tracks, Artists, Albums, Playlists, Liked and History. Search, sorting and a Shuffle button. Code is in `music/`. |
+| Player | Full now-playing screen with queue, equalizer, playback speed, sleep timer, shuffle and repeat. Covers are cached by `MusicArt`. |
+| Looks | The player can take its colors from the album cover (`MusicAccent`), draw soft glow particles, and use any of the four seekbar styles (separate setting from the video one). |
+| Beat shake | Experimental. `BeatMap` decodes the song in the background in 20 ms steps and the cover pulses on the beat. Off by default, turning it on asks first. Strength: Soft, Normal, Strong. |
+| Background | `MusicService` keeps music going with a notification. Audio files opened from other apps (`audio/*`) play in the music player. |
+| Widgets | Three home screen widgets in `widget/`: **Now playing** (cover and controls), **Music bar** (slim controls) and **Most played**. Colors follow Material You on Android 12+ and the Material 3 baseline on older phones. |
+
+### Network
+
+- **WebDAV** and **WebDAV (HTTPS)** can be saved next to SMB, FTP, SFTP and NFS. libVLC has no WebDAV folder browser, so `WebDavClient` lists folders with PROPFIND (OkHttp 4.12.0). Files are plain http(s) links, so libVLC plays them as usual. A pasted address like `nas.local/dav/movies` is split into host and folder.
+- **Android 17 local network permission.** The app now targets API 37 and asks for `ACCESS_LOCAL_NETWORK` before looking for servers and cast devices (`util/LocalNetwork.kt`). Older versions never ask.
+
+### Video player
+
+- **Online subtitles**: search OpenSubtitles from the subtitle sheet. The title is cleaned up first, and the download goes through the same import path as "Add subtitle file".
+- **Seekbar previews**: small frames above your finger while dragging (`ScrubThumbnailer`), for local files and http(s) links. Setting: Seekbar previews.
+- **Media info** sheet: codec, size, frame rate, channels, and HDR / color details from Android's `MediaExtractor` where libVLC doesn't report them.
+- **Picture adjustments**: brightness, contrast, saturation, gamma, hue, warmth and tint.
+- **Native ASS/SSA** rendering as an option, to keep fonts, colors, positions and karaoke.
+- **Hold to speed up**: press and hold the video to play at 2x until you let go.
+- **Match screen to video**: landscape for wide videos, portrait for tall ones.
+- **Notch padding** option, and pause when headphones unplug.
+
+### App
+
+- **First-run welcome flow** (`onboarding/`): a short intro, permissions one by one (videos and music, notifications, local network) and a note that the first video can take a few seconds while libVLC sets itself up.
+- **New home layout**: Videos, Music and Explore. Playlists, Network and History are now inside Videos. Explore browses folders on the phone.
+- **List or grid** for the video lists, from the sort card.
+- **Touch and feel** settings: haptic feedback (talks to the vibrator directly, with thinned-out ticks while dragging), stretchy scrolling, hide the bottom bar while scrolling, hide the status bar, and an app density (dpi) option.
+- **Custom color picker** drawn inside the app window.
+- Settings are regrouped: Appearance, Video player, Music player, Gestures, Subtitles, Background, Library, Storage and privacy, About.
+- About card and Libraries list now include OkHttp and Okio.
+
+### Removed
+
+- **Glass interface style** (Settings > Appearance > Interface style). The Material look is the only interface style now. The **Glass player controls** are unchanged and still available under the video player settings.
+
+### Build and release
+
+- Version **1.2** (`versionCode` 2). `targetSdk` raised from 34 to 37.
+- Native libraries are stored compressed in the APK (`useLegacyPackaging`), which keeps the APKs a lot smaller.
+- Gradle: parallel builds, build cache and incremental Kotlin enabled, 3 GB heap.
+- R8 rules: unused Kotlin parameter null-checks are dropped, OkHttp's optional TLS providers are silenced.
+- **Only two APKs now**: `armeabi-v7a` and `arm64-v8a`. The universal, `x86` and `x86_64` builds are gone, so Flint no longer installs on x86 emulators.
+- Each APK has its own version code (`versionCode * 10 + 1` or `+ 2`), so 1.2 is 21 (armeabi-v7a) and 22 (arm64-v8a). Fastlane changelogs follow those numbers.
+- **F-Droid and IzzyOnDroid ready**: the dependency info block is no longer added to the APK.
+- **Private releases**: tagged builds are created as draft GitHub Releases, so nothing is public until you publish it. Each APK also gets a maximum-compression zip next to it.
+- Release signing, per-ABI APKs and the tagged GitHub Release workflow are back. Debug builds are still minified with R8 and not debuggable, to keep APKs small.
+
+### Unchanged
+
+- Unit tests are the same three suites as 1.0 (`SubtitleConverter`, `NetworkAuth`, `VideoRepository`).
+- `usesCleartextTraffic` stays on, since the app opens http streams.
+- Library versions are the same as 1.0 except for the new OkHttp. Material 3 is still `1.5.0-rc01`; check whether a stable release exists.
 
 ## [1.0]
+
 
 ### The whole app stays still when the keyboard or system dialogs appear
 

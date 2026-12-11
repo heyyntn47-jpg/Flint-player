@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_now_playing_name">Now playing</string>
+    <string name="widget_now_playing_desc">Album art and music controls</string>
+    <string name="widget_compact_name">Music bar</string>
+    <string name="widget_compact_desc">Slim music controls</string>
+    <string name="widget_top_name">Most played</string>
+    <string name="widget_top_desc">Your most played songs. Tap one to play.</string>
+    <string name="widget_idle_title">Nothing playing</string>
+    <string name="widget_idle_artist">Tap to open Flint</string>
+    <string name="widget_top_title">Most played</string>
+    <string name="widget_top_subtitle">Your top songs</string>
+    <string name="widget_top_empty">Play some music and your most played songs will show up here.</string>
+    <string name="widget_previous">Previous</string>
+    <string name="widget_play">Play</string>
+    <string name="widget_pause">Pause</string>
+    <string name="widget_next">Next</string>
+    <string name="widget_favorite">Favorite</string>
+    <string name="widget_play_all">Play most played</string>
+    <plurals name="w_plays">
+        <item quantity="one">%d play</item>
+        <item quantity="other">%d plays</item>
+    </plurals>
+</resources>

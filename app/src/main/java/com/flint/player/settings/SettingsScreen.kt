@@ -3,6 +3,8 @@
 
 package com.flint.player.settings
 
+import com.flint.player.ui.ExpressiveCheck
+import com.flint.player.ui.ExpressiveSlider
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
@@ -16,9 +18,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.delay
@@ -32,7 +32,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
@@ -54,7 +53,6 @@ import com.flint.player.MainActivity
 import com.flint.player.data.FlintData
 import com.flint.player.data.Prefs
 import com.flint.player.library.SortField
-import com.flint.player.ui.barCornerBackdrop
 import com.flint.player.library.ViewMode
 import com.flint.player.library.folderOf
 import com.flint.player.library.queryVideos
@@ -78,14 +76,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import com.flint.player.ui.BulgeContainer
 import com.flint.player.ui.ColorPickerDialog
 import com.flint.player.ui.ExpressiveChip
+import androidx.compose.ui.platform.LocalConfiguration
+import kotlin.math.roundToInt
 import com.flint.player.ui.ExpressiveDialog
-import com.flint.player.ui.ExpressiveIconButton
+import com.flint.player.ui.autoFitFactor
 import com.flint.player.ui.ExpressiveSwitch
 import com.flint.player.ui.pressItem
 import com.flint.player.ui.segmentShape
-import com.flint.player.ui.glassStroke
 import com.flint.player.ui.pageBackground
-import com.flint.player.ui.stableTopInsets
 import com.flint.player.ui.topBarColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -131,6 +129,13 @@ private class ColorItem(
 
 private class SeekBarItem(
     val selected: Int,
+    val onSelect: (Int) -> Unit,
+    val title: String = "Seekbar style",
+    val subtitle: String
+) : Item
+
+private class DpiItem(
+    val current: Int,
     val onSelect: (Int) -> Unit
 ) : Item
 
@@ -155,6 +160,9 @@ private class AboutCardItem(
     val onLibraries: () -> Unit
 ) : Item
 
+/** A small title that splits a long page into parts. */
+private class SectionItem(val title: String) : Item
+
 private class Group(val title: String, val items: List<Item>)
 
 /** One entry on the settings home page. [title] matches the title of a Group. */
@@ -162,19 +170,31 @@ private const val FOLDERS_PAGE = "Folders"
 
 private class Category(val title: String, val icon: ImageVector, val summary: String)
 
-private val Categories = listOf(
-    Category("Appearance", Icons.Outlined.Palette, "Theme, glass or material, colors, player controls, seekbar, sliders"),
-    Category("Playback", Icons.Outlined.PlayCircle, "Resume, speed, decoding acceleration, controls timing, screenshots"),
-    Category("Gestures", Icons.Outlined.TouchApp, "Swipe, double-tap, pinch zoom"),
-    Category("Subtitles", Icons.Outlined.Subtitles, "Size, style, color"),
-    Category("Background", Icons.Outlined.PictureInPictureAlt, "Background play, picture-in-picture"),
-    Category("Library", Icons.Outlined.VideoLibrary, "Sorting and thumbnails"),
-    Category(FOLDERS_PAGE, Icons.Outlined.FolderOpen, "Choose which folders are scanned"),
-    Category("Storage and privacy", Icons.Outlined.Storage, "History and cache"),
-    Category("About", Icons.Outlined.Info, "Version and reset")
+/** The settings home page: three blocks, each one a connected group of rows. */
+private val CategoryBlocks: List<List<Category>> = listOf(
+    listOf(
+        Category("Appearance", Icons.Outlined.Palette, "Theme, colors, display size, touch feel"),
+        Category("Video player", Icons.Outlined.PlayCircle, "Resume, speed, controls, seekbar, screen, decoding"),
+        Category("Music player", Icons.Outlined.MusicNote, "Cover colors, beat shake, seekbar"),
+        Category("Gestures", Icons.Outlined.TouchApp, "Swipes, double-tap, pinch zoom"),
+        Category("Subtitles", Icons.Outlined.Subtitles, "Size, style, color")
+    ),
+    listOf(
+        // Picture-in-picture does not exist before Android 8, so the setting is hidden there
+        Category(
+            "Background", Icons.Outlined.PictureInPictureAlt,
+            if (Build.VERSION.SDK_INT >= 26) "Background play, picture-in-picture, headphones" else "Background play, headphones"
+        ),
+        Category("Library", Icons.Outlined.VideoLibrary, "Default view, sorting, thumbnails"),
+        Category(FOLDERS_PAGE, Icons.Outlined.FolderOpen, "Choose which folders show up in videos and music")
+    ),
+    listOf(
+        Category("Storage and privacy", Icons.Outlined.Storage, "History and cache"),
+        Category("About", Icons.Outlined.Info, "Version and reset")
+    )
 )
 
-private enum class Confirm { HISTORY, RESET }
+private enum class Confirm { HISTORY, RESET, BEAT_SHAKE }
 
 private fun toggle(
     icon: ImageVector,
@@ -216,10 +236,14 @@ private fun applyStatusBar(context: Context) {
 }
 
 private fun thumbCacheSize(context: Context): Long =
-    File(context.cacheDir, "thumbs").listFiles()?.sumOf { it.length() } ?: 0L
+    (File(context.cacheDir, "thumbs").listFiles()?.sumOf { it.length() } ?: 0L) +
+        com.flint.player.data.VideoMemory.subtitleCacheSize() +
+        (File(context.cacheDir, "subs").listFiles()?.sumOf { it.length() } ?: 0L)
 
 private fun clearThumbCache(context: Context) {
     File(context.cacheDir, "thumbs").listFiles()?.forEach { it.delete() }
+    File(context.cacheDir, "subs").listFiles()?.forEach { it.delete() }
+    com.flint.player.data.VideoMemory.clearSubtitleFiles()
 }
 
 // ---------- Screen ----------
@@ -247,7 +271,7 @@ fun SettingsScreen(onBack: () -> Unit) {
 
     val version = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
-            .getOrNull() ?: "1.0"
+            .getOrNull() ?: "1.2"
     }
 
     val speedOptions = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
@@ -255,17 +279,11 @@ fun SettingsScreen(onBack: () -> Unit) {
     val dynamicOn = dynamicSupported && Prefs.dynamicColor
 
     val appearance = buildList<Item> {
+        add(SectionItem("Theme"))
         add(
             choice(
                 Icons.Outlined.Palette, "Theme", null,
                 listOf("System", "Light", "Dark"), Prefs.themeMode, Prefs.THEME_MODE
-            )
-        )
-        add(
-            choice(
-                Icons.Outlined.BlurOn, "Interface style",
-                "Material is solid. Glass is see-through with soft borders, like the glass player controls.",
-                listOf("Material", "Glass"), Prefs.uiStyle, Prefs.UI_STYLE
             )
         )
         // The wallpaper option only exists on Android 12 and newer
@@ -294,6 +312,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Prefs.pureBlack, Prefs.PURE_BLACK
             )
         )
+        add(SectionItem("Display"))
+        add(DpiItem(Prefs.appDpi) { Prefs.set(Prefs.APP_DPI, it) })
         add(
             toggle(
                 Icons.Outlined.Fullscreen, "Hide status bar",
@@ -301,6 +321,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Prefs.hideStatusBar, Prefs.HIDE_STATUS_BAR
             ) { applyStatusBar(context) }
         )
+        add(SectionItem("Touch and feel"))
         add(
             toggle(
                 Icons.Outlined.Vibration, "Haptic feedback", "Small vibrations when you touch things",
@@ -319,222 +340,268 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Prefs.hideNavOnScroll, Prefs.HIDE_NAV
             )
         )
-        add(PlayerUiItem(Prefs.playerUi) { Prefs.set(Prefs.PLAYER_UI, it) })
-        add(SeekBarItem(Prefs.seekBarStyle) { Prefs.set(Prefs.SEEKBAR_STYLE, it) })
-        add(GestureSliderItem(Prefs.gestureSliderStyle) { Prefs.set(Prefs.GESTURE_SLIDER_STYLE, it) })
     }
 
-    val groups = listOf(
-        Group("Appearance", appearance),
-        Group(
-            "Playback", listOf(
-                toggle(
-                    Icons.Outlined.History, "Resume where you left off",
-                    "Continue videos from the spot you stopped",
-                    Prefs.resumePlayback, Prefs.RESUME
-                ),
-                choice(
-                    Icons.Outlined.Repeat, "Repeat by default", null,
-                    listOf("Off", "Repeat one", "Repeat all"), Prefs.defaultRepeat, Prefs.DEFAULT_REPEAT
-                ),
-                ChoiceItem(
-                    Icons.Outlined.Speed, "Default speed", null,
-                    speedOptions.map { "${it.toString().trimEnd('0').trimEnd('.')}x" },
-                    speedOptions.indexOfFirst { kotlin.math.abs(it - Prefs.defaultSpeed) < 0.01f }
-                ) { index -> Prefs.set(Prefs.DEFAULT_SPEED, speedOptions[index]) },
-                choice(
-                    Icons.Outlined.AspectRatio, "Default aspect ratio", null,
-                    listOf("Fit", "Stretch", "Crop"), Prefs.defaultAspect, Prefs.DEFAULT_ASPECT
-                ),
-                toggle(
-                    Icons.Outlined.ScreenRotation, "Match screen to video",
-                    "Landscape for wide videos, portrait for tall ones",
-                    Prefs.orientationByVideo, Prefs.ORIENTATION_BY_VIDEO
-                ),
-                toggle(
-                    Icons.Outlined.Brightness6, "Keep screen on", "While a video is open",
-                    Prefs.keepScreenOn, Prefs.KEEP_SCREEN_ON
-                ),
-                choice(
-                    Icons.Outlined.Timer, "Controls auto-hide",
-                    "How long the player controls stay on screen before fading out. \"Never\" keeps them until you tap the video.",
-                    Prefs.controlsHideLabels, Prefs.controlsHideIndex, Prefs.CONTROLS_HIDE
-                ),
-                choice(
-                    Icons.Outlined.CameraAlt, "Screenshot format",
-                    "Screenshots are saved to Pictures/Flint",
-                    listOf("JPEG", "PNG"), Prefs.screenshotFormat, Prefs.SCREENSHOT_FORMAT
-                ),
-                choice(
-                    Icons.Outlined.Memory, "Decoding acceleration",
-                    "Automatic uses hardware and switches to software if a video won't play. " +
-                        "Disable always uses software. Full always uses hardware.",
-                    listOf("Automatic", "Disable", "Full"),
-                    Prefs.decoderMode, Prefs.DECODER
-                ) { LibVlcProvider.reset(context) },
-                toggle(
-                    Icons.Outlined.Headphones, "Pause when headphones unplug", null,
-                    Prefs.pauseOnUnplug, Prefs.PAUSE_ON_UNPLUG
-                ) { LibVlcProvider.reset(context) }
-            )
+    val videoPlayer = listOf(
+        SectionItem("Playback"),
+        toggle(
+            Icons.Outlined.History, "Resume where you left off",
+            "Continue videos from the spot you stopped",
+            Prefs.resumePlayback, Prefs.RESUME
         ),
-        Group(
-            "Gestures", listOf(
-                toggle(
-                    Icons.Outlined.FastForward, "Swipe to seek", "Drag left or right on the video",
-                    Prefs.gestureSeek, Prefs.GESTURE_SEEK
-                ),
-                toggle(
-                    Icons.Outlined.Brightness6, "Brightness swipe", "Drag up or down on the left side",
-                    Prefs.gestureBrightness, Prefs.GESTURE_BRIGHTNESS
-                ),
-                toggle(
-                    Icons.AutoMirrored.Outlined.VolumeUp, "Volume swipe", "Drag up or down on the right side",
-                    Prefs.gestureVolume, Prefs.GESTURE_VOLUME
-                ),
-                toggle(
-                    Icons.Outlined.TouchApp, "Double-tap to skip",
-                    "Left and right edges skip, the middle plays or pauses",
-                    Prefs.gestureDoubleTap, Prefs.GESTURE_DOUBLE_TAP
-                ),
-                toggle(
-                    Icons.Outlined.ZoomIn, "Pinch to zoom",
-                    "Pinch with two fingers to zoom the video, drag with two fingers to move it",
-                    Prefs.pinchZoom, Prefs.PINCH_ZOOM
-                ),
-                ChoiceItem(
-                    Icons.Outlined.Forward10, "Double-tap skip length", null,
-                    tapOptions.map { "$it s" },
-                    tapOptions.indexOf(Prefs.doubleTapSeconds)
-                ) { index -> Prefs.set(Prefs.DOUBLE_TAP_SECONDS, tapOptions[index]) }
-            )
+        toggle(
+            Icons.Outlined.Subtitles, "Remember audio & subtitles per video",
+            "Reuse the audio track, subtitle, delays and aspect you picked for each video",
+            Prefs.rememberTracks, Prefs.REMEMBER_TRACKS
         ),
-        Group(
-            "Subtitles", listOf(
-                choice(
-                    Icons.Outlined.FormatSize, "Size", null,
-                    listOf("Small", "Medium", "Large", "Huge"), Prefs.subtitleSize, Prefs.SUBTITLE_SIZE
-                ),
-                choice(
-                    Icons.Outlined.Subtitles, "Style", null,
-                    listOf("Outline", "Shadow", "Box"), Prefs.subtitleStyle, Prefs.SUBTITLE_STYLE
-                ),
-                choice(
-                    Icons.Outlined.FormatColorText, "Color", null,
-                    listOf("White", "Yellow"), Prefs.subtitleColor, Prefs.SUBTITLE_COLOR
-                )
-            )
+        choice(
+            Icons.Outlined.Repeat, "Repeat by default", null,
+            listOf("Off", "Repeat one", "Repeat all"), Prefs.defaultRepeat, Prefs.DEFAULT_REPEAT
         ),
-        Group(
-            "Background", listOf(
-                toggle(
-                    Icons.Outlined.MusicNote, "Background play",
-                    "Keep playing when you leave the app, with notification controls",
-                    Prefs.backgroundPlay, Prefs.BACKGROUND_PLAY
-                ),
-                toggle(
-                    Icons.Outlined.PictureInPictureAlt, "Picture-in-picture",
-                    "Shrink the video into a window when you press Home",
-                    Prefs.autoPip, Prefs.AUTO_PIP
-                )
-            )
+        ChoiceItem(
+            Icons.Outlined.Speed, "Default speed", null,
+            speedOptions.map { "${it.toString().trimEnd('0').trimEnd('.')}x" },
+            speedOptions.indexOfFirst { kotlin.math.abs(it - Prefs.defaultSpeed) < 0.01f }
+        ) { index -> Prefs.set(Prefs.DEFAULT_SPEED, speedOptions[index]) },
+        choice(
+            Icons.Outlined.AspectRatio, "Default aspect ratio", null,
+            listOf("Fit", "Stretch", "Crop"), Prefs.defaultAspect, Prefs.DEFAULT_ASPECT
         ),
-        Group(
-            "Library", listOf(
-                choice(
-                    Icons.Outlined.GridView, "Default view",
-                    "Layout of the video lists",
-                    ViewMode.entries.map { it.label }, Prefs.viewMode.ordinal, Prefs.VIEW_MODE
-                ),
-                choice(
-                    Icons.AutoMirrored.Filled.Sort, "Default sort",
-                    "Used when the app starts",
-                    SortField.entries.map { it.label }, Prefs.sortField.ordinal, Prefs.SORT_FIELD
-                ),
-                ChoiceItem(
-                    Icons.AutoMirrored.Filled.Sort, "Default order", null,
-                    listOf("Ascending", "Descending"),
-                    if (Prefs.sortAscending) 0 else 1
-                ) { index -> Prefs.set(Prefs.SORT_ASCENDING, index == 0) },
-                toggle(
-                    Icons.Outlined.Image, "Prepare thumbnails in the background",
-                    "Makes scrolling smoother, uses a little battery after launch",
-                    Prefs.prewarmThumbnails, Prefs.PREWARM
-                )
-            )
+        SectionItem("Controls"),
+        PlayerUiItem(Prefs.playerUi) { Prefs.set(Prefs.PLAYER_UI, it) },
+        SeekBarItem(
+            Prefs.seekBarStyle, { Prefs.set(Prefs.SEEKBAR_STYLE, it) },
+            subtitle = "Tap one to use it in the video player"
         ),
-        Group(
-            "Storage and privacy", listOf(
-                toggle(
-                    Icons.Outlined.History, "Save watch history",
-                    "Also remembers where you stopped",
-                    Prefs.saveHistory, Prefs.SAVE_HISTORY
-                ),
-                ActionItem(
-                    Icons.Outlined.DeleteSweep, "Thumbnail cache",
-                    if (cacheBytes >= 0) "${formatSize(cacheBytes)} • tap to clear" else "Calculating…"
-                ) {
-                    clearThumbCache(context)
-                    cacheTick++
-                    Toast.makeText(context, "Thumbnail cache cleared", Toast.LENGTH_SHORT).show()
-                },
-                ActionItem(
-                    Icons.Outlined.Delete, "Clear watch history",
-                    if (FlintData.history.size == 1) "1 video" else "${FlintData.history.size} videos",
-                    destructive = true
-                ) { confirm = Confirm.HISTORY }
-            )
+        GestureSliderItem(Prefs.gestureSliderStyle) { Prefs.set(Prefs.GESTURE_SLIDER_STYLE, it) },
+        choice(
+            Icons.Outlined.Timer, "Controls auto-hide",
+            "How long the player controls stay on screen before fading out. \"Never\" keeps them until you tap the video.",
+            Prefs.controlsHideLabels, Prefs.controlsHideIndex, Prefs.CONTROLS_HIDE
         ),
-        Group(
-            "About", listOf(
-                AboutCardItem(version) { showLibraries = true },
-                ActionItem(
-                    Icons.Outlined.RestartAlt, "Reset all settings",
-                    "Put every option back to its default",
-                    destructive = true
-                ) { confirm = Confirm.RESET }
-            )
+        toggle(
+            Icons.Outlined.Image, "Seekbar previews",
+            "Show a small picture of the video above your finger while dragging the seekbar",
+            Prefs.scrubPreview, Prefs.SCRUB_PREVIEW
+        ),
+        SectionItem("Screen"),
+        toggle(
+            Icons.Outlined.ScreenRotation, "Match screen to video",
+            "Landscape for wide videos, portrait for tall ones",
+            Prefs.orientationByVideo, Prefs.ORIENTATION_BY_VIDEO
+        ),
+        toggle(
+            Icons.Outlined.Fullscreen, "Notch padding",
+            "Keep player controls clear of the notch or camera hole on the side. Turn off to use the full width.",
+            Prefs.notchPadding, Prefs.NOTCH_PADDING
+        ),
+        toggle(
+            Icons.Outlined.Brightness6, "Keep screen on", "While a video is open",
+            Prefs.keepScreenOn, Prefs.KEEP_SCREEN_ON
+        ),
+        SectionItem("Decoding and screenshots"),
+        choice(
+            Icons.Outlined.Memory, "Decoding acceleration",
+            "Automatic uses hardware and switches to software if a video won't play. " +
+                "Disable always uses software. Full always uses hardware.",
+            listOf("Automatic", "Disable", "Full"),
+            Prefs.decoderMode, Prefs.DECODER
+        ) { LibVlcProvider.reset(context) },
+        choice(
+            Icons.Outlined.CameraAlt, "Screenshot format",
+            "Screenshots are saved to Pictures/Flint",
+            listOf("JPEG", "PNG"), Prefs.screenshotFormat, Prefs.SCREENSHOT_FORMAT
         )
     )
 
+    val musicPlayer = listOf(
+        SectionItem("Look"),
+        toggle(
+            Icons.Outlined.Palette, "Cover colors in music player",
+            "The player takes its colors from the album art",
+            Prefs.musicAccent, Prefs.MUSIC_ACCENT
+        ),
+        toggle(
+            Icons.Outlined.AutoAwesome, "Glow particles",
+            "A few soft glowing lights behind the player that get brighter on the beat",
+            Prefs.musicParticles, Prefs.MUSIC_PARTICLES
+        ),
+        SeekBarItem(
+            Prefs.musicSeekBarStyle, { Prefs.set(Prefs.MUSIC_SEEKBAR_STYLE, it) },
+            subtitle = "Tap one to use it in the music player"
+        ),
+        // Last on purpose: it is experimental. Turning it on asks first.
+        ToggleItem(
+            Icons.Outlined.GraphicEq, "Beat shake",
+            "Experimental. The cover art shakes to the beat of the song",
+            Prefs.musicShake, true
+        ) { on ->
+            if (on) confirm = Confirm.BEAT_SHAKE else Prefs.set(Prefs.MUSIC_SHAKE, false)
+        },
+        choice(
+            Icons.Outlined.GraphicEq, "Beat shake strength",
+            "How hard the cover pulses on each beat (needs Beat shake on)",
+            listOf("Soft", "Normal", "Strong"), Prefs.int(Prefs.MUSIC_SHAKE_STRENGTH), Prefs.MUSIC_SHAKE_STRENGTH
+        )
+    )
+
+    val gestures = listOf(
+        SectionItem("Swipes"),
+        toggle(
+            Icons.Outlined.FastForward, "Swipe to seek", "Drag left or right on the video",
+            Prefs.gestureSeek, Prefs.GESTURE_SEEK
+        ),
+        toggle(
+            Icons.Outlined.Brightness6, "Brightness swipe", "Drag up or down on the left side",
+            Prefs.gestureBrightness, Prefs.GESTURE_BRIGHTNESS
+        ),
+        toggle(
+            Icons.AutoMirrored.Outlined.VolumeUp, "Volume swipe", "Drag up or down on the right side",
+            Prefs.gestureVolume, Prefs.GESTURE_VOLUME
+        ),
+        SectionItem("Taps"),
+        toggle(
+            Icons.Outlined.TouchApp, "Double-tap to skip",
+            "Left and right edges skip, the middle plays or pauses",
+            Prefs.gestureDoubleTap, Prefs.GESTURE_DOUBLE_TAP
+        ),
+        ChoiceItem(
+            Icons.Outlined.Forward10, "Double-tap skip length", null,
+            tapOptions.map { "$it s" },
+            tapOptions.indexOf(Prefs.doubleTapSeconds)
+        ) { index -> Prefs.set(Prefs.DOUBLE_TAP_SECONDS, tapOptions[index]) },
+        toggle(
+            Icons.Outlined.Speed, "Hold to speed up",
+            "Press and hold the video to play at 2x until you let go",
+            Prefs.gestureHoldSpeed, Prefs.GESTURE_HOLD_SPEED
+        ),
+        SectionItem("Zoom"),
+        toggle(
+            Icons.Outlined.ZoomIn, "Pinch to zoom",
+            "Pinch with two fingers to zoom the video, drag with two fingers to move it",
+            Prefs.pinchZoom, Prefs.PINCH_ZOOM
+        )
+    )
+
+    val subtitles = listOf(
+        SectionItem("Look"),
+        choice(
+            Icons.Outlined.FormatSize, "Size", null,
+            listOf("Small", "Medium", "Large", "Huge"), Prefs.subtitleSize, Prefs.SUBTITLE_SIZE
+        ),
+        choice(
+            Icons.Outlined.Subtitles, "Style", null,
+            listOf("Outline", "Shadow", "Box"), Prefs.subtitleStyle, Prefs.SUBTITLE_STYLE
+        ),
+        choice(
+            Icons.Outlined.FormatColorText, "Color", null,
+            listOf("White", "Yellow"), Prefs.subtitleColor, Prefs.SUBTITLE_COLOR
+        ),
+        SectionItem("ASS and SSA"),
+        toggle(
+            Icons.Outlined.Subtitles, "Native ASS/SSA styling",
+            "Keep fonts, colors, positions and karaoke from ASS/SSA subtitles. Size, style and color above then apply to other formats only",
+            Prefs.assNative, Prefs.ASS_NATIVE
+        )
+    )
+
+    val background = listOfNotNull(
+        SectionItem("While the screen is off"),
+        toggle(
+            Icons.Outlined.MusicNote, "Background play",
+            "Keep playing when you leave the app, with notification controls",
+            Prefs.backgroundPlay, Prefs.BACKGROUND_PLAY
+        ),
+        // Android 7 has no picture-in-picture for phones, so no switch for it
+        if (Build.VERSION.SDK_INT >= 26) toggle(
+            Icons.Outlined.PictureInPictureAlt, "Picture-in-picture",
+            "Shrink the video into a window when you press Home",
+            Prefs.autoPip, Prefs.AUTO_PIP
+        ) else null,
+        SectionItem("Headphones"),
+        toggle(
+            Icons.Outlined.Headphones, "Pause when headphones unplug", null,
+            Prefs.pauseOnUnplug, Prefs.PAUSE_ON_UNPLUG
+        ) { LibVlcProvider.reset(context) }
+    )
+
+    val library = listOf(
+        SectionItem("Lists"),
+        choice(
+            Icons.Outlined.GridView, "Default view",
+            "Layout of the video lists",
+            ViewMode.entries.map { it.label }, Prefs.viewMode.ordinal, Prefs.VIEW_MODE
+        ),
+        choice(
+            Icons.AutoMirrored.Filled.Sort, "Default sort",
+            "Used when the app starts",
+            SortField.entries.map { it.label }, Prefs.sortField.ordinal, Prefs.SORT_FIELD
+        ),
+        ChoiceItem(
+            Icons.AutoMirrored.Filled.Sort, "Default order", null,
+            listOf("Ascending", "Descending"),
+            if (Prefs.sortAscending) 0 else 1
+        ) { index -> Prefs.set(Prefs.SORT_ASCENDING, index == 0) },
+        SectionItem("Thumbnails"),
+        toggle(
+            Icons.Outlined.Image, "Prepare thumbnails in the background",
+            "Makes scrolling smoother, uses a little battery after launch",
+            Prefs.prewarmThumbnails, Prefs.PREWARM
+        )
+    )
+
+    val storage = listOf(
+        SectionItem("History"),
+        toggle(
+            Icons.Outlined.History, "Save watch history",
+            "Also remembers where you stopped",
+            Prefs.saveHistory, Prefs.SAVE_HISTORY
+        ),
+        ActionItem(
+            Icons.Outlined.Delete, "Clear watch history",
+            if (FlintData.history.size == 1) "1 video" else "${FlintData.history.size} videos",
+            destructive = true
+        ) { confirm = Confirm.HISTORY },
+        SectionItem("Cache"),
+        ActionItem(
+            Icons.Outlined.DeleteSweep, "Thumbnails & subtitles cache",
+            if (cacheBytes >= 0) "${formatSize(cacheBytes)} • tap to clear" else "Calculating…"
+        ) {
+            clearThumbCache(context)
+            cacheTick++
+            Toast.makeText(context, "Cache cleared", Toast.LENGTH_SHORT).show()
+        }
+    )
+
+    val about = listOf(
+        AboutCardItem(version) { showLibraries = true },
+        ActionItem(
+            Icons.Outlined.RestartAlt, "Reset all settings",
+            "Put every option back to its default",
+            destructive = true
+        ) { confirm = Confirm.RESET }
+    )
+
+    val groups = listOf(
+        Group("Appearance", appearance),
+        Group("Video player", videoPlayer),
+        Group("Music player", musicPlayer),
+        Group("Gestures", gestures),
+        Group("Subtitles", subtitles),
+        Group("Background", background),
+        Group("Library", library),
+        Group("Storage and privacy", storage),
+        Group("About", about)
+    )
+
     Scaffold(
-        // Glass: each screen paints its own opaque backdrop, so two screens never show through
-        // each other while navigating, and the translucent bar sits on that backdrop
-        modifier = if (Prefs.glassUi) Modifier.pageBackground() else Modifier,
-        containerColor = if (Prefs.glassUi) Color.Transparent else topColor,
+        modifier = Modifier.pageBackground(),
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = topColor,
-                    scrolledContainerColor = topColor
-                ),
-                windowInsets = stableTopInsets(),
-                navigationIcon = {
-                    ExpressiveIconButton(
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        description = "Back",
-                        onClick = { if (pageTitle != null) pageTitle = null else onBack() },
-                        tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
-                },
-                title = {
-                    AnimatedContent(
-                        targetState = pageTitle ?: "Settings",
-                        transitionSpec = {
-                            (fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 3 }) togetherWith
-                                (fadeOut(tween(100)) + slideOutVertically(tween(160)) { -it / 3 })
-                        },
-                        label = "settingsTitle"
-                    ) { title ->
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
+            com.flint.player.ui.PageHeader(
+                title = pageTitle ?: "Settings",
+                onBack = { if (pageTitle != null) pageTitle = null else onBack() }
             )
         }
     ) { padding ->
@@ -543,9 +610,6 @@ fun SettingsScreen(onBack: () -> Unit) {
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
-                .barCornerBackdrop()
-                .clip(RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp))
-                .pageBackground()
         ) {
             BulgeContainer(Modifier.fillMaxSize()) {
                 AnimatedContent(
@@ -570,29 +634,28 @@ fun SettingsScreen(onBack: () -> Unit) {
                         contentPadding = PaddingValues(top = 8.dp, bottom = 56.dp)
                     ) {
                         if (open == null) {
-                            // Home: one row per category
-                            val firstBlock = Categories.take(7)
-                            val secondBlock = Categories.drop(7)
-                            itemsIndexed(firstBlock, key = { _, c -> "cat-${c.title}" }) { index, c ->
-                                StaggerIn(index) {
-                                    CategoryRow(c, segmentShape(index, firstBlock.size)) { pageTitle = c.title }
+                            // Home: one row per category, in three connected blocks
+                            var counter = 0
+                            CategoryBlocks.forEachIndexed { blockIndex, block ->
+                                val offset = counter
+                                itemsIndexed(block, key = { _, c -> "cat-${c.title}" }) { index, c ->
+                                    StaggerIn(offset + index) {
+                                        CategoryRow(c, segmentShape(index, block.size)) { pageTitle = c.title }
+                                    }
                                 }
-                            }
-                            item(key = "cat-gap") { Spacer(Modifier.height(16.dp)) }
-                            itemsIndexed(secondBlock, key = { _, c -> "cat-${c.title}" }) { index, c ->
-                                StaggerIn(firstBlock.size + index) {
-                                    CategoryRow(c, segmentShape(index, secondBlock.size)) { pageTitle = c.title }
+                                counter += block.size
+                                if (blockIndex < CategoryBlocks.lastIndex) {
+                                    item(key = "cat-gap-$blockIndex") { Spacer(Modifier.height(16.dp)) }
                                 }
                             }
                         } else {
+                            val shapes = pageShapes(open.items)
                             itemsIndexed(
                                 open.items,
                                 key = { index, _ -> "${open.title}-$index" }
                             ) { index, item ->
-                                // The About card is its own pill, so the row under it stands alone
-                                val shape = if (open.items.any { it is AboutCardItem }) segmentShape(0, 1)
-                                else segmentShape(index, open.items.size)
-                                SettingsRow(item, shape)
+                                if (item is SectionItem) SectionLabel(item.title, first = index == 0)
+                                else SettingsRow(item, shapes[index] ?: segmentShape(0, 1))
                             }
                         }
                     }
@@ -660,11 +723,60 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
         }
 
+        Confirm.BEAT_SHAKE -> ExpressiveDialog(
+            title = "Beat shake is experimental",
+            onDismiss = { confirm = null },
+            confirmText = "Turn on",
+            onConfirm = {
+                Prefs.set(Prefs.MUSIC_SHAKE, true)
+                confirm = null
+            }
+        ) {
+            Text(
+                text = "This feature is experimental and may not work perfectly. The shake can be off beat, " +
+                    "or miss the beat on some songs and phones.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant
+            )
+        }
+
         null -> Unit
     }
 }
 
 // ---------- Rows ----------
+
+/**
+ * The shape of every row. A section title or the About card ends a run of rows, so the rows
+ * between two of them form their own connected group and the last one gets the round bottom.
+ */
+private fun pageShapes(items: List<Item>): List<Shape?> {
+    val shapes = arrayOfNulls<Shape>(items.size)
+    var start = 0
+    fun closeRun(end: Int) {
+        val size = end - start
+        for (i in 0 until size) shapes[start + i] = segmentShape(i, size)
+    }
+    items.forEachIndexed { index, item ->
+        if (item is SectionItem || item is AboutCardItem) {
+            closeRun(index)
+            start = index + 1
+        }
+    }
+    closeRun(items.size)
+    return shapes.toList()
+}
+
+@Composable
+private fun SectionLabel(title: String, first: Boolean) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 32.dp, end = 16.dp, top = if (first) 4.dp else 20.dp, bottom = 8.dp)
+    )
+}
 
 @Composable
 private fun SettingsRow(item: Item, shape: Shape) {
@@ -673,10 +785,12 @@ private fun SettingsRow(item: Item, shape: Shape) {
         is ChoiceItem -> ChoiceRow(item, shape)
         is ActionItem -> ActionRow(item, shape)
         is ColorItem -> ColorRow(item, shape)
+        is DpiItem -> DpiRow(item, shape)
         is PlayerUiItem -> PlayerUiRow(item, shape)
         is SeekBarItem -> SeekBarRow(item, shape)
         is GestureSliderItem -> GestureSliderRow(item, shape)
         is InfoItem -> InfoRow(item, shape)
+        is SectionItem -> Unit
         is AboutCardItem -> Box(Modifier.padding(bottom = 16.dp)) {
             AboutCard(item.version, item.onLibraries)
         }
@@ -760,7 +874,6 @@ private fun ChoiceRow(item: ChoiceItem, shape: Shape) {
             .padding(horizontal = 16.dp, vertical = 1.dp)
             .clip(shape)
             .background(scheme.surfaceContainer)
-            .glassStroke(shape)
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -784,6 +897,68 @@ private fun ChoiceRow(item: ChoiceItem, shape: Shape) {
     }
 }
 
+/**
+ * Sets the dpi the app lays out with. A lower dpi makes everything smaller (more fits on screen),
+ * a higher one makes everything bigger. It is applied when you let go of the slider, so the page
+ * doesn't jump around while you drag.
+ */
+@Composable
+private fun DpiRow(item: DpiItem, shape: Shape) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val systemDpi = remember { context.resources.displayMetrics.densityDpi }
+    val minDpi = (systemDpi * 0.6f).toInt()
+    val maxDpi = (systemDpi * 1.6f).toInt()
+    val step = 10
+
+    // With no own value chosen the app fits itself to the screen size (see autoFitFactor)
+    val smallestDp = LocalConfiguration.current.smallestScreenWidthDp
+    val autoDpi = ((systemDpi * autoFitFactor(smallestDp) / step).roundToInt() * step).coerceIn(minDpi, maxDpi)
+    val effective = if (item.current > 0) item.current else autoDpi
+    var dragging by remember(effective) { mutableFloatStateOf(effective.toFloat()) }
+    val shown = (Math.round(dragging / step) * step).coerceIn(minDpi, maxDpi)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 1.dp)
+            .clip(shape)
+            .background(scheme.surfaceContainer)
+            .padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Outlined.AspectRatio)
+            Spacer(Modifier.width(14.dp))
+            TitleBlock(
+                "App DPI",
+                "Makes everything in the app smaller or bigger. Auto fits it to your screen size ($autoDpi), your phone's own is $systemDpi.",
+                Modifier.weight(1f)
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (item.current > 0) "$shown dpi" else "$shown dpi (auto)",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            if (item.current > 0) {
+                ExpressiveChip(label = "Reset", selected = false, onClick = { item.onSelect(0) })
+            }
+        }
+        ExpressiveSlider(
+            value = dragging.coerceIn(minDpi.toFloat(), maxDpi.toFloat()),
+            onValueChange = { dragging = it },
+            onValueChangeFinished = {
+                // Landing on the automatic dpi means "fit to the screen" again
+                item.onSelect(if (shown == autoDpi) 0 else shown)
+            },
+            valueRange = minDpi.toFloat()..maxDpi.toFloat()
+        )
+    }
+}
+
 /** Lets you pick a seekbar design. Every option shows a live, moving preview of itself. */
 @Composable
 private fun SeekBarRow(item: SeekBarItem, shape: Shape) {
@@ -794,13 +969,12 @@ private fun SeekBarRow(item: SeekBarItem, shape: Shape) {
             .padding(horizontal = 16.dp, vertical = 1.dp)
             .clip(shape)
             .background(scheme.surfaceContainer)
-            .glassStroke(shape)
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBadge(Icons.Outlined.LinearScale)
             Spacer(Modifier.width(14.dp))
-            TitleBlock("Seekbar style", "Tap one to use it in the player", Modifier.weight(1f))
+            TitleBlock(item.title, item.subtitle, Modifier.weight(1f))
         }
         Spacer(Modifier.height(12.dp))
         SeekBarStyle.entries.forEach { style ->
@@ -905,7 +1079,6 @@ private fun PlayerUiRow(item: PlayerUiItem, shape: Shape) {
             .padding(horizontal = 16.dp, vertical = 1.dp)
             .clip(shape)
             .background(scheme.surfaceContainer)
-            .glassStroke(shape)
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -993,7 +1166,6 @@ private fun GestureSliderRow(item: GestureSliderItem, shape: Shape) {
             .padding(horizontal = 16.dp, vertical = 1.dp)
             .clip(shape)
             .background(scheme.surfaceContainer)
-            .glassStroke(shape)
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1134,7 +1306,6 @@ private fun InfoRow(item: InfoItem, shape: Shape) {
             .padding(horizontal = 16.dp, vertical = 1.dp)
             .clip(shape)
             .background(scheme.surfaceContainer)
-            .glassStroke(shape)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1187,7 +1358,7 @@ private fun StaggerIn(index: Int, content: @Composable () -> Unit) {
 
 // ---------- Folder manager ----------
 
-private class FolderEntry(val path: String, val count: Int)
+private class FolderEntry(val path: String, val videos: Int, val songs: Int = 0)
 
 private fun prettyPath(path: String): String =
     path.replace("/storage/emulated/0", "Internal storage")
@@ -1206,10 +1377,12 @@ private fun FolderManagerPage() {
     var detected by remember { mutableStateOf<List<FolderEntry>?>(null) }
     LaunchedEffect(Unit) {
         detected = withContext(Dispatchers.IO) {
-            runCatching { queryVideos(context) }.getOrDefault(emptyList())
-                .groupBy { folderOf(it.path) }
-                .filterKeys { it.isNotEmpty() }
-                .map { (dir, videos) -> FolderEntry(dir, videos.size) }
+            val videos = runCatching { queryVideos(context) }.getOrDefault(emptyList())
+                .groupBy { folderOf(it.path) }.mapValues { it.value.size }
+            val songs = runCatching { com.flint.player.music.queryMusic(context) }.getOrDefault(emptyList())
+                .groupBy { folderOf(it.path) }.mapValues { it.value.size }
+            (videos.keys + songs.keys).filter { it.isNotEmpty() }
+                .map { dir -> FolderEntry(dir, videos[dir] ?: 0, songs[dir] ?: 0) }
         }
     }
 
@@ -1224,8 +1397,13 @@ private fun FolderManagerPage() {
     val entries = remember(detected, chosen) {
         val found = detected.orEmpty()
         val known = found.map { it.path }.toSet()
-        (found + chosen.filter { it !in known }.map { FolderEntry(it, 0) })
+        (found + chosen.filter { it !in known }.map { FolderEntry(it, 0, 0) })
             .sortedWith(compareBy({ it.path.substringAfterLast('/').lowercase() }, { it.path }))
+    }
+
+    // The music library follows the same choice
+    LaunchedEffect(Prefs.folderMode, Prefs.includedFolders, Prefs.excludedFolders) {
+        com.flint.player.music.MusicLibrary.refilter()
     }
 
     fun save(folders: Set<String>) = Prefs.setFolders(onlyScanList = mode == 1, folders = folders)
@@ -1236,7 +1414,7 @@ private fun FolderManagerPage() {
         when (mode) {
             1 -> "Only the folders you check are scanned"
             2 -> "Everything is scanned except the folders you check"
-            else -> "Every folder with videos is scanned"
+            else -> "Every folder with videos or music is scanned"
         },
         listOf("All folders", "Only chosen", "Skip chosen"),
         mode
@@ -1305,8 +1483,8 @@ private fun FolderManagerPage() {
                 entries.isEmpty() -> item(key = "folder-none") {
                     InfoRow(
                         InfoItem(
-                            Icons.Outlined.Info, "No folders with videos found",
-                            "Allow video access on the home screen, then come back"
+                            Icons.Outlined.Info, "No folders with videos or music found",
+                            "Allow media access on the home screen, then come back"
                         ),
                         segmentShape(0, 1)
                     )
@@ -1327,7 +1505,10 @@ private fun FolderManagerPage() {
 @Composable
 private fun FolderRow(entry: FolderEntry, checked: Boolean, shape: Shape, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val count = if (entry.count == 1) "1 video" else "${entry.count} videos"
+    val count = listOfNotNull(
+        entry.videos.takeIf { it > 0 }?.let { if (it == 1) "1 video" else "$it videos" },
+        entry.songs.takeIf { it > 0 }?.let { if (it == 1) "1 song" else "$it songs" }
+    ).joinToString(" · ").ifEmpty { "Empty" }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1344,6 +1525,6 @@ private fun FolderRow(entry: FolderEntry, checked: Boolean, shape: Shape, onClic
             modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(8.dp))
-        Checkbox(checked = checked, onCheckedChange = null)
+        ExpressiveCheck(checked)
     }
 }

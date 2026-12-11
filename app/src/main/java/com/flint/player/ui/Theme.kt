@@ -5,9 +5,7 @@ package com.flint.player.ui
 
 import android.app.Activity
 import android.os.Build
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -16,19 +14,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.flint.player.data.Prefs
@@ -36,11 +27,11 @@ import com.materialkolor.PaletteStyle
 import com.materialkolor.rememberDynamicColorScheme
 
 private val FlintShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(22.dp),
     large = RoundedCornerShape(28.dp),
-    extraLarge = RoundedCornerShape(36.dp)
+    extraLarge = RoundedCornerShape(40.dp)
 )
 
 /** Used when haptic feedback is switched off in Settings. */
@@ -74,8 +65,8 @@ fun isAppDark(): Boolean {
 @Composable
 fun barColor(): Color {
     val scheme = MaterialTheme.colorScheme
-    // Glass: a little more opaque than the cards, because list content scrolls under the floating bar
-    return if (Prefs.glassUi) scheme.surfaceContainerHigh.copy(alpha = 0.80f) else scheme.surfaceContainer
+    // The same shade as the cards, lighter than the page
+    return if (isAppDark()) scheme.surfaceContainer else scheme.surfaceContainerHighest
 }
 
 /** Kept under this name for the screens that already use it. */
@@ -86,20 +77,13 @@ fun topBarColor(): Color = barColor()
 @Composable
 fun navBarColor(): Color = barColor()
 
-/** The page behind the lists: plain background color, no gradient. */
-@Composable
-fun pageColor(): Color = MaterialTheme.colorScheme.background
-
 /**
- * Pure black (AMOLED) surfaces. Background and surface are true black; the container
- * tokens step up subtly (about #0A0A0A, #121212, #1A1A1A, #222222) with a faint tint
- * of the scheme's own primary, so cards, sheets and bars stay separated from the page.
+ * Pure black (AMOLED) surfaces. Background and surface are true black; the container tokens
+ * step up in plain neutral grays (about #0A0A0A, #121212, #1A1A1A, #222222), with no tint of the
+ * theme color, so cards, sheets and bars stay separated from the page.
  */
 fun ColorScheme.toPureBlack(): ColorScheme {
-    fun step(gray: Float): Color {
-        val g = Color(gray, gray, gray)
-        return lerp(g, primary, 0.04f)
-    }
+    fun step(gray: Float): Color = Color(gray, gray, gray)
     return copy(
         background = Color.Black,
         surface = Color.Black,
@@ -111,102 +95,98 @@ fun ColorScheme.toPureBlack(): ColorScheme {
         surfaceContainerHighest = step(0x22 / 255f),
         surfaceBright = step(0x2A / 255f),
         surfaceVariant = step(0x1A / 255f),
-        outlineVariant = lerp(Color(0xFF2C2C2C), primary, 0.08f)
+        outlineVariant = Color(0xFF2C2C2C)
     )
 }
 
-/*
- * Glass UI (Settings > Appearance > Interface style).
- * The same Material 3 scheme, but the surface layers are see-through and get a thin light
- * border, like the glass player controls. Every card, bar, dialog and menu reads these tokens,
- * so the whole app switches with no per-screen changes. The page itself stays opaque and gets a
- * soft color glow (see [pageBackground]) so there is something to see through to.
+/**
+ * Google app surfaces (Gmail, Drive, Photos): neutral layers and text with no theme color in
+ * them. The theme color only lives in the primary / secondary / tertiary families (buttons,
+ * pills, filled cards, sliders), so a custom color never washes over the backgrounds.
  */
+fun ColorScheme.withGoogleSurfaces(dark: Boolean): ColorScheme {
+    val g = googleColorScheme(dark)
+    return copy(
+        background = g.background, onBackground = g.onBackground,
+        surface = g.surface, onSurface = g.onSurface,
+        surfaceVariant = g.surfaceVariant, onSurfaceVariant = g.onSurfaceVariant,
+        // No elevation tint: raised surfaces use the container steps, not a primary overlay
+        surfaceTint = Color.Transparent,
+        inverseSurface = g.inverseSurface, inverseOnSurface = g.inverseOnSurface,
+        outline = g.outline, outlineVariant = g.outlineVariant,
+        scrim = g.scrim,
+        surfaceDim = g.surfaceDim, surfaceBright = g.surfaceBright,
+        surfaceContainerLowest = g.surfaceContainerLowest,
+        surfaceContainerLow = g.surfaceContainerLow,
+        surfaceContainer = g.surfaceContainer,
+        surfaceContainerHigh = g.surfaceContainerHigh,
+        surfaceContainerHighest = g.surfaceContainerHighest
+    )
+}
 
-/** Same scheme with translucent surface layers. Page ([ColorScheme.background]) stays solid. */
-fun ColorScheme.toGlass(dark: Boolean): ColorScheme = copy(
-    surfaceContainerLowest = surfaceContainerLowest.copy(alpha = 0.40f),
-    surfaceContainerLow = surfaceContainerLow.copy(alpha = 0.50f),
-    surfaceContainer = surfaceContainer.copy(alpha = 0.58f),
-    surfaceContainerHigh = surfaceContainerHigh.copy(alpha = 0.74f),
-    surfaceContainerHighest = surfaceContainerHighest.copy(alpha = 0.82f),
-    // Doubles as the glass border color
-    outlineVariant = (if (dark) Color.White else Color.Black).copy(alpha = if (dark) 0.18f else 0.12f)
-)
-
-/** Thin glass border for floating surfaces (dialogs, menus, bars). Null in the Material style. */
+/** The page behind every screen: the plain neutral background. */
 @Composable
-fun glassBorder(): BorderStroke? =
-    if (Prefs.glassUi) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
+fun Modifier.pageBackground(): Modifier = this.background(MaterialTheme.colorScheme.background)
 
-/** Same border as a modifier, for cards drawn with `.clip(shape).background(...)`. No-op in Material. */
-@Composable
-fun Modifier.glassStroke(shape: Shape): Modifier =
-    if (Prefs.glassUi) this.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape) else this
+/** Google blue. The default seed: picking it gives the hand-tuned [googleColorScheme]. */
+val GoogleBlue = Color(0xFF0B57D0)
 
 /**
- * The page behind every screen. Material: the plain background color. Glass: the same color with
- * soft glows of the theme colors in the corners, which the translucent cards and bars show through.
+ * The palette Google's own apps (Gmail, Drive, Photos) use: cool blue-gray surfaces with a
+ * strong blue primary, blue-tinted containers and green / teal accents.
  */
-@Composable
-fun Modifier.pageBackground(): Modifier {
-    val scheme = MaterialTheme.colorScheme
-    val base = scheme.background
-    if (!Prefs.glassUi) return this.background(base)
-
-    val amoled = base == Color.Black
-    val strength = when {
-        amoled -> 0.16f
-        isAppDark() -> 0.30f
-        else -> 0.24f
-    }
-    val first = scheme.primary
-    val second = scheme.tertiary
-    val third = scheme.secondary
-    return this
-        .background(base)
-        .drawBehind {
-            val reach = maxOf(size.width, size.height)
-            drawRect(
-                Brush.radialGradient(
-                    colors = listOf(first.copy(alpha = strength), Color.Transparent),
-                    center = Offset(size.width * 0.08f, size.height * 0.04f),
-                    radius = reach * 0.75f
-                )
-            )
-            drawRect(
-                Brush.radialGradient(
-                    colors = listOf(second.copy(alpha = strength * 0.9f), Color.Transparent),
-                    center = Offset(size.width * 0.95f, size.height * 0.55f),
-                    radius = reach * 0.70f
-                )
-            )
-            drawRect(
-                Brush.radialGradient(
-                    colors = listOf(third.copy(alpha = strength * 0.8f), Color.Transparent),
-                    center = Offset(size.width * 0.20f, size.height * 1.02f),
-                    radius = reach * 0.65f
-                )
-            )
-        }
+fun googleColorScheme(dark: Boolean): ColorScheme = if (dark) {
+    darkColorScheme(
+        primary = Color(0xFFA8C7FA), onPrimary = Color(0xFF062E6F),
+        primaryContainer = Color(0xFF0842A0), onPrimaryContainer = Color(0xFFD3E3FD),
+        inversePrimary = Color(0xFF0B57D0),
+        secondary = Color(0xFF7FCFFF), onSecondary = Color(0xFF003355),
+        secondaryContainer = Color(0xFF004A77), onSecondaryContainer = Color(0xFFC2E7FF),
+        tertiary = Color(0xFF6DD58C), onTertiary = Color(0xFF0A3818),
+        tertiaryContainer = Color(0xFF0F5223), onTertiaryContainer = Color(0xFFC4EED0),
+        error = Color(0xFFF2B8B5), onError = Color(0xFF601410),
+        errorContainer = Color(0xFF8C1D18), onErrorContainer = Color(0xFFF9DEDC),
+        background = Color(0xFF131314), onBackground = Color(0xFFE3E3E3),
+        surface = Color(0xFF131314), onSurface = Color(0xFFE3E3E3),
+        surfaceVariant = Color(0xFF444746), onSurfaceVariant = Color(0xFFC4C7C5),
+        surfaceTint = Color.Transparent,
+        inverseSurface = Color(0xFFE3E3E3), inverseOnSurface = Color(0xFF303030),
+        outline = Color(0xFF8E918F), outlineVariant = Color(0xFF444746),
+        scrim = Color.Black,
+        surfaceDim = Color(0xFF131314), surfaceBright = Color(0xFF37393B),
+        surfaceContainerLowest = Color(0xFF0E0E0E), surfaceContainerLow = Color(0xFF1B1B1B),
+        surfaceContainer = Color(0xFF1E1F20), surfaceContainerHigh = Color(0xFF282A2C),
+        surfaceContainerHighest = Color(0xFF333537)
+    )
+} else {
+    lightColorScheme(
+        primary = Color(0xFF0B57D0), onPrimary = Color.White,
+        primaryContainer = Color(0xFFD3E3FD), onPrimaryContainer = Color(0xFF041E49),
+        inversePrimary = Color(0xFFA8C7FA),
+        secondary = Color(0xFF00639B), onSecondary = Color.White,
+        secondaryContainer = Color(0xFFC2E7FF), onSecondaryContainer = Color(0xFF001D35),
+        tertiary = Color(0xFF146C2E), onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFC4EED0), onTertiaryContainer = Color(0xFF072711),
+        error = Color(0xFFB3261E), onError = Color.White,
+        errorContainer = Color(0xFFF9DEDC), onErrorContainer = Color(0xFF410E0B),
+        background = Color(0xFFF8FAFD), onBackground = Color(0xFF1F1F1F),
+        surface = Color(0xFFF8FAFD), onSurface = Color(0xFF1F1F1F),
+        surfaceVariant = Color(0xFFE1E3E1), onSurfaceVariant = Color(0xFF444746),
+        surfaceTint = Color.Transparent,
+        inverseSurface = Color(0xFF303030), inverseOnSurface = Color(0xFFF2F2F2),
+        outline = Color(0xFF747775), outlineVariant = Color(0xFFC4C7C5),
+        scrim = Color.Black,
+        surfaceDim = Color(0xFFD3DAE3), surfaceBright = Color(0xFFF8FAFD),
+        surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF3F6FC),
+        surfaceContainer = Color(0xFFF0F4F9), surfaceContainerHigh = Color(0xFFE9EEF6),
+        surfaceContainerHighest = Color(0xFFDDE3EA)
+    )
 }
 
 /**
- * Glass only: paints the bar color behind the top corners of the rounded page "pill". In the
- * Material style the whole Scaffold is bar colored, so the corners already match the bar. In glass
- * the Scaffold is transparent, so without this the cut-out corners show the bare page and the bar
- * looks cut off from the pill. Put it BEFORE `.clip(...)` so it is drawn outside the clip.
+ * The scheme for a seed color (HCT, TonalSpot), or the Google palette when the seed is
+ * [GoogleBlue]. Used by the theme and by the picker preview.
  */
-@Composable
-fun Modifier.barCornerBackdrop(radius: Dp = 36.dp): Modifier {
-    if (!Prefs.glassUi) return this
-    val color = barColor()
-    return this.drawBehind {
-        drawRect(color, size = Size(size.width, radius.toPx()))
-    }
-}
-
-/** The seed-based Material 3 scheme (HCT, TonalSpot). Used by the theme and by the picker preview. */
 @Composable
 fun seedColorScheme(seed: Color, dark: Boolean, amoled: Boolean): ColorScheme {
     val base = rememberDynamicColorScheme(
@@ -215,8 +195,10 @@ fun seedColorScheme(seed: Color, dark: Boolean, amoled: Boolean): ColorScheme {
         isAmoled = amoled,
         style = PaletteStyle.TonalSpot
     )
-    // Dark keeps the tonal (seed tinted) surfaces, like the wallpaper colors do
-    return if (dark && amoled) base.toPureBlack() else base
+    val google = remember(dark) { googleColorScheme(dark) }
+    // A custom seed keeps only its accent roles; every surface and text color is Google's neutral
+    val scheme = if (seed == GoogleBlue) google else base.withGoogleSurfaces(dark)
+    return if (dark && amoled) scheme.toPureBlack() else scheme
 }
 
 @Composable
@@ -232,13 +214,12 @@ fun FlintTheme(content: @Composable () -> Unit) {
 
     val scheme = if (useWallpaper) {
         val wallpaper = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        if (pureBlack) remember(wallpaper) { wallpaper.toPureBlack() } else wallpaper
+        // Wallpaper colors go on buttons, pills and cards only; surfaces stay Google neutral
+        val base = remember(wallpaper, darkTheme) { wallpaper.withGoogleSurfaces(darkTheme) }
+        if (pureBlack) remember(base) { base.toPureBlack() } else base
     } else {
         customScheme
     }
-
-    // Interface style: glass makes the surface layers see-through, Material keeps them solid
-    val finalScheme = if (Prefs.glassUi) remember(scheme, darkTheme) { scheme.toGlass(darkTheme) } else scheme
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -258,12 +239,13 @@ fun FlintTheme(content: @Composable () -> Unit) {
         }
     }
 
-    val baseHaptics = LocalHapticFeedback.current
-    val haptics = if (Prefs.hapticsEnabled) baseHaptics else NoHaptics
+    val appContext = LocalContext.current.applicationContext
+    val ownHaptics = remember(appContext) { FlintHaptics(appContext) }
+    val haptics = if (Prefs.hapticsEnabled) ownHaptics else NoHaptics
 
     CompositionLocalProvider(LocalHapticFeedback provides haptics) {
         MaterialTheme(
-            colorScheme = finalScheme,
+            colorScheme = scheme,
             shapes = FlintShapes,
             typography = FlintTypography,
             content = content

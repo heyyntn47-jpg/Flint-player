@@ -17,7 +17,14 @@ import java.util.Locale
 /** Reads any subtitle file, converts it, and saves a clean UTF-8 .srt the player can load. */
 object SubtitleImport {
 
-    class Imported(val uri: Uri, val label: String, val mime: String, val cueCount: Int)
+    class Imported(
+        val uri: Uri,
+        val label: String,
+        val mime: String,
+        val cueCount: Int,
+        /** True when the file was kept as ASS/SSA, so the player draws its own fonts, colors and motion. */
+        val styled: Boolean = false
+    )
 
     sealed interface Outcome {
         class Ok(val imported: Imported) : Outcome
@@ -25,7 +32,18 @@ object SubtitleImport {
     }
 
     /** Call from a background thread. */
-    fun import(context: Context, picked: Uri, fileName: String, videoDurationMs: Long): Outcome {
+    /**
+     * [keepStyling]: an ASS/SSA file is saved as it is (as UTF-8), so libVLC can draw it with its
+     * own fonts, colors, positions and karaoke. Without it, or for any other format, the file
+     * becomes a plain SRT.
+     */
+    fun import(
+        context: Context,
+        picked: Uri,
+        fileName: String,
+        videoDurationMs: Long,
+        keepStyling: Boolean = false
+    ): Outcome {
         // Read at most one byte past the limit, so a huge file can't fill memory before the check
         val bytes = runCatching {
             context.contentResolver.openInputStream(picked)?.use { readUpTo(it, MAX_BYTES + 1) }
@@ -40,6 +58,16 @@ object SubtitleImport {
 
         val dir = File(context.cacheDir, "subs").apply { mkdirs() }
         cleanOld(dir)
+
+        if (keepStyling && looksLikeAss(text)) {
+            val ass = File(dir, "${System.currentTimeMillis()}.ass")
+            val savedAss = runCatching { ass.writeText(text, Charsets.UTF_8) }.isSuccess
+            if (!savedAss) return Outcome.Fail("Couldn't save the subtitle")
+            return Outcome.Ok(
+                Imported(Uri.fromFile(ass), fileName, "text/x-ssa", converted.cueCount, styled = true)
+            )
+        }
+
         val file = File(dir, "${System.currentTimeMillis()}.srt")
         val saved = runCatching { file.writeText(converted.srt, Charsets.UTF_8) }.isSuccess
         if (!saved) return Outcome.Fail("Couldn't save the subtitle")
@@ -50,6 +78,11 @@ object SubtitleImport {
     }
 
     private const val MAX_BYTES = 10_000_000
+
+    private fun looksLikeAss(text: String): Boolean {
+        val head = text.take(6_000).lowercase(Locale.ROOT)
+        return "[script info]" in head || "[events]" in head
+    }
 
     private fun readUpTo(input: InputStream, limit: Int): ByteArray {
         val out = ByteArrayOutputStream()

@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Handler
+import android.net.Uri
 import android.os.Looper
 import android.provider.MediaStore
 import android.widget.Toast
@@ -22,25 +23,34 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import com.flint.player.music.MusicLibrary
+import kotlinx.coroutines.launch
 import java.io.File
 
 class FileActions(
     val delete: (VideoItem) -> Unit,
     val rename: (VideoItem, String) -> Unit,
-    val share: (VideoItem) -> Unit
+    val share: (VideoItem) -> Unit,
+    // Deletes several files at once. The Boolean says they are songs, so the music list reloads.
+    val deleteMany: (List<Uri>, Boolean) -> Unit,
+    // Shares several files in one go. The String is the video or audio mime type.
+    val shareMany: (List<Uri>, String) -> Unit
 )
 
 val LocalFileActions = compositionLocalOf<FileActions?> { null }
 
-private sealed class PendingOp(val video: VideoItem) {
-    class Delete(video: VideoItem) : PendingOp(video)
-    class Rename(video: VideoItem, val newName: String) : PendingOp(video)
+private sealed class PendingOp {
+    class Delete(val video: VideoItem) : PendingOp()
+    class Rename(val video: VideoItem, val newName: String) : PendingOp()
+    class DeleteMany(val uris: List<Uri>, val audio: Boolean) : PendingOp()
 }
 
 private class FileOps(private val context: Context) {
     var onChanged: () -> Unit = {}
+    var onMusicChanged: () -> Unit = {}
     var launchSender: (IntentSenderRequest) -> Unit = {}
     var requestPermission: () -> Unit = {}
     private var pending: PendingOp? = null
@@ -60,12 +70,26 @@ private class FileOps(private val context: Context) {
             .onFailure { toast("Can't share this video") }
     }
 
+    fun shareMany(uris: List<Uri>, mime: String) {
+        if (uris.isEmpty()) return
+        val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = mime
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(send, "Share")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(chooser) }
+            .onFailure { toast("Can't share these files") }
+    }
+
     fun start(op: PendingOp) {
         when {
             Build.VERSION.SDK_INT >= 30 -> {
                 val resolver = context.contentResolver
                 val request = when (op) {
                     is PendingOp.Delete -> MediaStore.createDeleteRequest(resolver, listOf(op.video.uri))
+                    is PendingOp.DeleteMany -> MediaStore.createDeleteRequest(resolver, op.uris)
                     is PendingOp.Rename -> MediaStore.createWriteRequest(resolver, listOf(op.video.uri))
                 }
                 pending = op
@@ -93,6 +117,9 @@ private class FileOps(private val context: Context) {
         if (Build.VERSION.SDK_INT >= 30 && op is PendingOp.Delete) {
             toast("Deleted")
             onChanged()
+        } else if (Build.VERSION.SDK_INT >= 30 && op is PendingOp.DeleteMany) {
+            toast(if (op.uris.size == 1) "Deleted" else "Deleted ${op.uris.size} items")
+            if (op.audio) onMusicChanged() else onChanged()
         } else {
             execute(op, retried = true)
         }
@@ -109,8 +136,9 @@ private class FileOps(private val context: Context) {
             when (op) {
                 is PendingOp.Delete -> deleteNow(op.video)
                 is PendingOp.Rename -> renameNow(op.video, op.newName)
+                is PendingOp.DeleteMany -> deleteManyNow(op)
             }
-            onChanged()
+            if (op is PendingOp.DeleteMany && op.audio) onMusicChanged() else onChanged()
         } catch (e: SecurityException) {
             if (!retried && Build.VERSION.SDK_INT >= 29 && e is RecoverableSecurityException) {
                 pending = op
@@ -123,6 +151,15 @@ private class FileOps(private val context: Context) {
         } catch (e: Exception) {
             toast(e.message ?: "Operation failed")
         }
+    }
+
+    private fun deleteManyNow(op: PendingOp.DeleteMany) {
+        var removed = 0
+        op.uris.forEach { uri ->
+            if (context.contentResolver.delete(uri, null, null) > 0) removed++
+        }
+        if (removed == 0) throw IllegalStateException("Could not delete")
+        toast(if (removed == 1) "Deleted" else "Deleted $removed items")
     }
 
     private fun deleteNow(video: VideoItem) {
@@ -163,7 +200,9 @@ private class FileOps(private val context: Context) {
 fun rememberFileActions(onChanged: () -> Unit): FileActions {
     val context = LocalContext.current
     val ops = remember { FileOps(context.applicationContext) }
+    val scope = rememberCoroutineScope()
     ops.onChanged = onChanged
+    ops.onMusicChanged = { scope.launch { MusicLibrary.reload(context.applicationContext) } }
 
     val senderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -182,7 +221,9 @@ fun rememberFileActions(onChanged: () -> Unit): FileActions {
         FileActions(
             delete = { video -> ops.start(PendingOp.Delete(video)) },
             rename = { video, name -> ops.start(PendingOp.Rename(video, name)) },
-            share = { video -> ops.share(video) }
+            share = { video -> ops.share(video) },
+            deleteMany = { uris, audio -> ops.start(PendingOp.DeleteMany(uris, audio)) },
+            shareMany = { uris, mime -> ops.shareMany(uris, mime) }
         )
     }
 }

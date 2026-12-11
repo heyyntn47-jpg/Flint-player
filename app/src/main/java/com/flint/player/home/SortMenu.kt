@@ -3,8 +3,8 @@
 
 package com.flint.player.home
 
-import com.flint.player.ui.glassBorder
-import com.flint.player.ui.stableTopInsets
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -37,6 +37,7 @@ import com.flint.player.ui.ExpressiveSegmented
 import com.flint.player.ui.bounceClick
 import com.flint.player.ui.segmentShape
 
+/** The video sort card: the same card the music tab uses, with a List / Grid switch on top. */
 @Composable
 fun SortMenuOverlay(
     onDismiss: () -> Unit,
@@ -47,86 +48,19 @@ fun SortMenuOverlay(
     viewMode: ViewMode,
     onViewMode: (ViewMode) -> Unit
 ) {
-    val scheme = MaterialTheme.colorScheme
-
-    // 0 -> 1 with a bounce. Drives the scale of the card and the fade of its contents.
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        progress.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 500f))
-    }
-
-    BackHandler(onBack = onDismiss)
-
-    // Tap anywhere outside the card to close
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
-    ) {
-        Surface(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .windowInsetsPadding(stableTopInsets())
-                .padding(top = 60.dp, end = 12.dp)
-                .graphicsLayer {
-                    // Scale only. A fading layer would crop the shadow around the card.
-                    val s = 0.7f + 0.3f * progress.value
-                    scaleX = s
-                    scaleY = s
-                    transformOrigin = TransformOrigin(1f, 0f)
-                }
-                .width(272.dp)
-                .pointerInput(Unit) { detectTapGestures { } },
-            shape = RoundedCornerShape(32.dp),
-            color = scheme.surfaceContainerHigh,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-            border = glassBorder()
-        ) {
-            Column(
-                Modifier
-                    .padding(12.dp)
-                    // Only the contents fade in, so the card and its shadow are solid from frame one
-                    .graphicsLayer { alpha = (progress.value * 1.6f).coerceIn(0f, 1f) }
-            ) {
-                Text(
-                    text = "View",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = scheme.primary,
-                    modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 8.dp)
-                )
-                val modes = ViewMode.entries
-                ExpressiveSegmented(
-                    options = modes.map { it.label },
-                    selectedIndex = modes.indexOf(viewMode),
-                    onSelect = { onViewMode(modes[it]) }
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "Sort by",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = scheme.primary,
-                    modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 8.dp)
-                )
-                val fields = SortField.entries
-                fields.forEachIndexed { index, option ->
-                    if (index > 0) Spacer(Modifier.height(2.dp))
-                    SortOptionRow(
-                        label = option.label,
-                        selected = option == field,
-                        shape = segmentShape(index, fields.size, outer = 22.dp, inner = 8.dp),
-                        onClick = { onField(option); onDismiss() }
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                ExpressiveSegmented(
-                    options = listOf("Ascending", "Descending"),
-                    selectedIndex = if (ascending) 0 else 1,
-                    onSelect = { onAscending(it == 0) }
-                )
-            }
-        }
-    }
+    val fields = SortField.entries
+    val modes = ViewMode.entries
+    ListSortOverlay(
+        options = fields.map { it.label },
+        selected = fields.indexOf(field),
+        ascending = ascending,
+        onSelect = { onField(fields[it]) },
+        onAscending = onAscending,
+        onDismiss = onDismiss,
+        viewLabels = modes.map { it.label },
+        viewSelected = modes.indexOf(viewMode),
+        onView = { onViewMode(modes[it]) }
+    )
 }
 
 @Composable
@@ -164,6 +98,101 @@ private fun SortOptionRow(label: String, selected: Boolean, shape: Shape, onClic
                 tint = scheme.onSecondaryContainer,
                 modifier = Modifier.size(20.dp)
             )
+        }
+    }
+}
+
+/**
+ * The sort card for any list: [options] are the sort fields. When [viewLabels] is given, a View
+ * switch is added at the top (the videos use it for List / Grid).
+ */
+@Composable
+fun ListSortOverlay(
+    options: List<String>,
+    selected: Int,
+    ascending: Boolean,
+    onSelect: (Int) -> Unit,
+    onAscending: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    viewLabels: List<String>? = null,
+    viewSelected: Int = 0,
+    onView: (Int) -> Unit = {}
+) {
+    val scheme = MaterialTheme.colorScheme
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 500f)) }
+    BackHandler(onBack = onDismiss)
+
+    // The card opens inside the page (below the top bar), which already keeps clear of the system
+    // bars. It must never be taller than that page, so it measures the space and scrolls inside.
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+    ) {
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 8.dp, end = 12.dp, bottom = 12.dp)
+                .widthIn(max = maxWidth - 24.dp)
+                .width(272.dp)
+                .heightIn(max = (maxHeight - 20.dp).coerceAtLeast(120.dp))
+                .graphicsLayer {
+                    // Never bigger than its final size, so the springy open can't push the
+                    // buttons past the card's edge
+                    val sc = (0.7f + 0.3f * progress.value).coerceAtMost(1f)
+                    scaleX = sc
+                    scaleY = sc
+                    transformOrigin = TransformOrigin(1f, 0f)
+                }
+                .pointerInput(Unit) { detectTapGestures { } },
+            shape = RoundedCornerShape(32.dp),
+            color = scheme.surfaceContainerHigh,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp
+        ) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp)
+                    .graphicsLayer { alpha = (progress.value * 1.6f).coerceIn(0f, 1f) }
+            ) {
+                if (viewLabels != null) {
+                    Text(
+                        text = "View",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.primary,
+                        modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 8.dp)
+                    )
+                    ExpressiveSegmented(
+                        options = viewLabels,
+                        selectedIndex = viewSelected,
+                        onSelect = onView
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
+                Text(
+                    text = "Sort by",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.primary,
+                    modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 8.dp)
+                )
+                options.forEachIndexed { index, label ->
+                    if (index > 0) Spacer(Modifier.height(2.dp))
+                    SortOptionRow(
+                        label = label,
+                        selected = index == selected,
+                        shape = segmentShape(index, options.size, outer = 22.dp, inner = 8.dp),
+                        onClick = { onSelect(index); onDismiss() }
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                ExpressiveSegmented(
+                    options = listOf("Ascending", "Descending"),
+                    selectedIndex = if (ascending) 0 else 1,
+                    onSelect = { onAscending(it == 0) }
+                )
+            }
         }
     }
 }

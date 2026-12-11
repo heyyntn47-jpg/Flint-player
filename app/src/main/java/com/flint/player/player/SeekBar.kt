@@ -15,7 +15,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.flint.player.data.Prefs
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -62,6 +71,9 @@ class PlaybackClock {
 
     /** 0..1 while the seekbar is being dragged, -1 otherwise. */
     var scrub by mutableFloatStateOf(-1f)
+
+    /** The video being played, so the seekbar can show a preview picture while dragging. */
+    var previewSource by mutableStateOf<android.net.Uri?>(null)
 
     /** A-B repeat points in milliseconds, -1 when not set. */
     var loopA by mutableLongStateOf(-1L)
@@ -263,45 +275,8 @@ fun SleekSeekBar(
             )
         }
 
-        // Time bubble that follows the handle while dragging
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .offset(y = (-42).dp)
-                .layout { measurable, constraints ->
-                    val placeable = measurable.measure(
-                        constraints.copy(minWidth = 0, minHeight = 0)
-                    )
-                    val pad = 4.dp.roundToPx()
-                    layout(constraints.maxWidth, placeable.height) {
-                        val usable = constraints.maxWidth - 2 * pad
-                        val centerX = pad + (clock.scrub.coerceAtLeast(0f) * usable).roundToInt()
-                        val maxX = (constraints.maxWidth - placeable.width).coerceAtLeast(0)
-                        placeable.place((centerX - placeable.width / 2).coerceIn(0, maxX), 0)
-                    }
-                }
-        ) {
-            AnimatedVisibility(
-                visible = dragging,
-                enter = fadeIn(tween(90)) + scaleIn(
-                    initialScale = 0.6f,
-                    animationSpec = spring(dampingRatio = 0.5f, stiffness = 600f)
-                ),
-                exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.8f)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = scheme.primaryContainer
-                ) {
-                    Text(
-                        text = formatDuration((clock.scrub.coerceAtLeast(0f) * clock.duration).toLong()),
-                        color = scheme.onPrimaryContainer,
-                        style = MaterialTheme.typography.labelLarge.merge(TabularNumbers),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-            }
-        }
+        // Time bubble (and video preview) that follows the handle while dragging
+        ScrubBubble(clock, dragging, 4)
     }
 }
 
@@ -418,22 +393,45 @@ private fun Modifier.seekGestures(
         )
     }
 
-/** The time bubble that follows the finger while dragging. */
+/**
+ * The bubble that follows the finger while dragging: the time, and above it a small picture of
+ * the video at that spot when the source allows it and "Seekbar previews" is on.
+ */
 @Composable
 private fun ScrubBubble(clock: PlaybackClock, dragging: Boolean, padDp: Int) {
     val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val source = clock.previewSource
+    val thumbnailer = remember(source) {
+        if (source != null) ScrubThumbnailer(context.applicationContext, source) else null
+    }
+    DisposableEffect(thumbnailer) { onDispose { thumbnailer?.release() } }
+
+    var frame by remember(thumbnailer) { mutableStateOf<Bitmap?>(null) }
+    val previewOn = Prefs.scrubPreview && thumbnailer != null && thumbnailer.supported
+    LaunchedEffect(thumbnailer, dragging, previewOn) {
+        if (!dragging || !previewOn || thumbnailer == null) return@LaunchedEffect
+        snapshotFlow { (clock.scrub.coerceAtLeast(0f) * clock.duration).toLong() }
+            .distinctUntilChanged()
+            .collectLatest { ms ->
+                val next = thumbnailer.frameAt(ms)
+                if (next != null) frame = next
+            }
+    }
+
     Box(
         Modifier
             .fillMaxWidth()
-            .offset(y = (-42).dp)
+            .offset(y = (-8).dp)
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
                 val pad = padDp.dp.roundToPx()
-                layout(constraints.maxWidth, placeable.height) {
+                // Reports no height and grows upwards, so the bar below never moves
+                layout(constraints.maxWidth, 0) {
                     val usable = constraints.maxWidth - 2 * pad
                     val centerX = pad + (clock.scrub.coerceAtLeast(0f) * usable).roundToInt()
                     val maxX = (constraints.maxWidth - placeable.width).coerceAtLeast(0)
-                    placeable.place((centerX - placeable.width / 2).coerceIn(0, maxX), 0)
+                    placeable.place((centerX - placeable.width / 2).coerceIn(0, maxX), -placeable.height)
                 }
             }
     ) {
@@ -445,13 +443,30 @@ private fun ScrubBubble(clock: PlaybackClock, dragging: Boolean, padDp: Int) {
             ),
             exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.8f)
         ) {
-            Surface(shape = RoundedCornerShape(14.dp), color = scheme.primaryContainer) {
-                Text(
-                    text = formatDuration((clock.scrub.coerceAtLeast(0f) * clock.duration).toLong()),
-                    color = scheme.onPrimaryContainer,
-                    style = MaterialTheme.typography.labelLarge.merge(TabularNumbers),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                val picture = frame
+                if (previewOn && picture != null) {
+                    val image = remember(picture) { picture.asImageBitmap() }
+                    Image(
+                        bitmap = image,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(132.dp)
+                            .aspectRatio(picture.width.toFloat() / picture.height)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.5.dp, scheme.primaryContainer, RoundedCornerShape(12.dp))
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                Surface(shape = RoundedCornerShape(14.dp), color = scheme.primaryContainer) {
+                    Text(
+                        text = formatDuration((clock.scrub.coerceAtLeast(0f) * clock.duration).toLong()),
+                        color = scheme.onPrimaryContainer,
+                        style = MaterialTheme.typography.labelLarge.merge(TabularNumbers),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
     }

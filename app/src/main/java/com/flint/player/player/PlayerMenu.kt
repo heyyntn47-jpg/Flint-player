@@ -18,7 +18,9 @@ import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.outlined.CastConnected
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Subtitles
@@ -63,6 +65,7 @@ fun SettingsMenuSheet(
     decoderText: String,
     castName: String?,
     pipSupported: Boolean,
+    colorActive: Boolean,
     sleep: SleepTimerState,
     onQueue: () -> Unit,
     onAudio: () -> Unit,
@@ -71,6 +74,8 @@ fun SettingsMenuSheet(
     onSleep: () -> Unit,
     onCast: () -> Unit,
     onMixer: () -> Unit,
+    onColor: () -> Unit,
+    onInfo: () -> Unit,
     onBackgroundPlay: () -> Unit,
     onDecoder: () -> Unit,
     onPip: () -> Unit
@@ -96,6 +101,8 @@ fun SettingsMenuSheet(
         )
         add(Tile(Icons.Outlined.Timer, "Sleep", sleepText, sleep.active, 6, onSleep))
         add(Tile(Icons.Outlined.Tune, "Mixer", null, false, 8, onMixer))
+        add(Tile(Icons.Outlined.Palette, "Color", if (colorActive) "Adjusted" else null, colorActive, 7, onColor))
+        add(Tile(Icons.Outlined.Info, "Media info", null, false, 6, onInfo))
         add(
             Tile(
                 Icons.Outlined.Headphones, "Background", if (backgroundPlay) "On" else "Off",

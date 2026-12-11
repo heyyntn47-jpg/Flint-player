@@ -3,6 +3,7 @@
 
 package com.flint.player.library
 
+import com.flint.player.ui.ExpressiveLoader
 import com.flint.player.ui.MiddleEllipsisText
 import android.net.Uri
 import android.os.Build
@@ -28,6 +29,11 @@ import com.flint.player.data.MediaEntry
 import com.flint.player.playlists.AddToPlaylistDialog
 import com.flint.player.playlists.NameDialog
 import com.flint.player.ui.ExpressiveDialog
+import com.flint.player.ui.LocalSelectable
+import com.flint.player.ui.LocalSelection
+import com.flint.player.ui.SelectableArea
+import com.flint.player.ui.SelectionCheck
+import com.flint.player.ui.ShuffleTarget
 import com.flint.player.ui.pressItem
 import com.flint.player.ui.segmentShape
 
@@ -42,7 +48,7 @@ fun VideosTab(
     Box(Modifier.fillMaxSize()) {
         when {
             !library.hasPermission -> PermissionPrompt(onRequest = library.requestPermission)
-            library.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+            library.loading -> ExpressiveLoader(Modifier.align(Alignment.Center))
             library.videos.isEmpty() -> Text("No videos found", Modifier.align(Alignment.Center))
             else -> VideoList(library.videos, sortField, ascending, viewMode, onOpenVideo)
         }
@@ -64,6 +70,13 @@ private fun VideoList(
             .map { (folder, list) -> folder to list.sortVideos(sortField, ascending) }
     }
 
+    val playVideos = LocalPlayVideos.current
+    ShuffleTarget { playVideos(videos, true) }
+
+    SelectableArea(
+        modifier = Modifier.fillMaxSize(),
+        all = { grouped.flatMap { it.second }.map { "v${it.id}" to it as Any } }
+    ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 4.dp, bottom = 128.dp)
@@ -90,6 +103,7 @@ private fun VideoList(
                 }
             }
         }
+    }
     }
 }
 
@@ -131,10 +145,14 @@ private enum class RowOverlay { MENU, ADD, RENAME, DELETE }
 fun VideoRow(
     video: VideoItem,
     onClick: () -> Unit,
-    shape: Shape = RoundedCornerShape(24.dp)
+    shape: Shape = RoundedCornerShape(28.dp)
 ) {
     val scheme = MaterialTheme.colorScheme
     var overlay by remember { mutableStateOf<RowOverlay?>(null) }
+    val sel = LocalSelection.current
+    val selectable = LocalSelectable.current
+    val key = "v${video.id}"
+    val selected = selectable && sel.isSelected(key)
 
     Row(
         modifier = Modifier
@@ -142,9 +160,11 @@ fun VideoRow(
             .padding(horizontal = 16.dp, vertical = 1.dp)
             .pressItem(
                 shape = shape,
-                container = scheme.surfaceContainer,
-                onLongClick = { overlay = RowOverlay.MENU },
-                onClick = onClick
+                container = if (selected) scheme.primaryContainer else scheme.surfaceContainer,
+                onLongClick = {
+                    if (selectable && sel.active) sel.toggle(key, video) else overlay = RowOverlay.MENU
+                },
+                onClick = { if (selectable && sel.active) sel.toggle(key, video) else onClick() }
             )
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -166,6 +186,7 @@ fun VideoRow(
                     .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             )
+            SelectionCheck(selected, Modifier.align(Alignment.TopStart).padding(6.dp))
         }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -183,7 +204,10 @@ fun VideoRow(
         }
     }
 
-    VideoOverlays(video, overlay, onClick, setOverlay = { overlay = it })
+    VideoOverlays(
+        video, overlay, onClick, setOverlay = { overlay = it },
+        onSelect = if (selectable) ({ sel.begin(key, video) }) else null
+    )
 }
 
 @Composable
@@ -194,6 +218,10 @@ fun VideoCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     var overlay by remember { mutableStateOf<RowOverlay?>(null) }
+    val sel = LocalSelection.current
+    val selectable = LocalSelectable.current
+    val key = "v${video.id}"
+    val selected = selectable && sel.isSelected(key)
     val nameStyle = MaterialTheme.typography.bodyMedium
     // Always reserve two lines so cards in the same row stay the same height
     val nameHeight = with(LocalDensity.current) { nameStyle.lineHeight.toDp() * 2 }
@@ -202,9 +230,11 @@ fun VideoCard(
         modifier = modifier
             .pressItem(
                 shape = RoundedCornerShape(24.dp),
-                container = scheme.surfaceContainer,
-                onLongClick = { overlay = RowOverlay.MENU },
-                onClick = onClick
+                container = if (selected) scheme.primaryContainer else scheme.surfaceContainer,
+                onLongClick = {
+                    if (selectable && sel.active) sel.toggle(key, video) else overlay = RowOverlay.MENU
+                },
+                onClick = { if (selectable && sel.active) sel.toggle(key, video) else onClick() }
             )
             .padding(8.dp)
     ) {
@@ -225,6 +255,7 @@ fun VideoCard(
                     .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             )
+            SelectionCheck(selected, Modifier.align(Alignment.TopStart).padding(6.dp))
         }
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxWidth().heightIn(min = nameHeight)) {
@@ -242,7 +273,10 @@ fun VideoCard(
         )
     }
 
-    VideoOverlays(video, overlay, onClick, setOverlay = { overlay = it })
+    VideoOverlays(
+        video, overlay, onClick, setOverlay = { overlay = it },
+        onSelect = if (selectable) ({ sel.begin(key, video) }) else null
+    )
 }
 
 @Composable
@@ -250,7 +284,8 @@ private fun VideoOverlays(
     video: VideoItem,
     overlay: RowOverlay?,
     onClick: () -> Unit,
-    setOverlay: (RowOverlay?) -> Unit
+    setOverlay: (RowOverlay?) -> Unit,
+    onSelect: (() -> Unit)? = null
 ) {
     val actions = LocalFileActions.current
     val scheme = MaterialTheme.colorScheme
@@ -260,6 +295,7 @@ private fun VideoOverlays(
             onDismiss = { setOverlay(null) },
             onPlay = { setOverlay(null); onClick() },
             onAddToPlaylist = { setOverlay(RowOverlay.ADD) },
+            onSelect = onSelect?.let { select -> { setOverlay(null); select() } },
             onShare = actions?.let { a -> { setOverlay(null); a.share(video) } },
             onRename = actions?.let { _ -> { setOverlay(RowOverlay.RENAME) } },
             onDelete = actions?.let { a ->

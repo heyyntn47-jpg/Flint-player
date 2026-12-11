@@ -61,14 +61,24 @@ fun NameDialog(
 }
 
 @Composable
-fun AddToPlaylistDialog(entry: MediaEntry, onDismiss: () -> Unit) {
+fun AddToPlaylistDialog(entry: MediaEntry, onDismiss: () -> Unit) =
+    AddToPlaylistDialog(entries = listOf(entry), onDismiss = onDismiss)
+
+/** Adds one or several videos to a playlist the user picks, or to a new one. */
+@Composable
+fun AddToPlaylistDialog(entries: List<MediaEntry>, onDismiss: () -> Unit, onDone: () -> Unit = {}) {
     val context = LocalContext.current
     var creating by remember { mutableStateOf(false) }
 
     fun addTo(playlist: Playlist) {
-        val added = FlintData.addToPlaylist(playlist.id, entry)
-        val message = if (added) "Added to ${playlist.name}" else "Already in ${playlist.name}"
+        val added = entries.count { FlintData.addToPlaylist(playlist.id, it) }
+        val message = when {
+            added == 0 -> "Already in ${playlist.name}"
+            entries.size == 1 -> "Added to ${playlist.name}"
+            else -> "Added $added to ${playlist.name}"
+        }
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        onDone()
         onDismiss()
     }
 
@@ -105,7 +115,7 @@ fun AddToPlaylistDialog(entry: MediaEntry, onDismiss: () -> Unit) {
                         if (index > 0) Spacer(Modifier.height(2.dp))
                         PlaylistPickRow(
                             playlist = playlist,
-                            alreadyAdded = playlist.items.any { it.uri == entry.uri },
+                            alreadyAdded = entries.all { e -> playlist.items.any { it.uri == e.uri } },
                             shape = segmentShape(index, playlists.size, outer = 20.dp, inner = 6.dp),
                             onClick = { addTo(playlist) }
                         )

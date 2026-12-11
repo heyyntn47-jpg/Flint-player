@@ -9,9 +9,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.net.Uri
+import java.io.File
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.ParcelFileDescriptor
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -23,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.flint.player.data.MediaEntry
 import com.flint.player.data.Prefs
+import com.flint.player.data.VideoMemory
+import com.flint.player.data.VideoSettings
 import com.flint.player.network.NetworkAuth
 import com.flint.player.stream.StreamStore
 import com.flint.player.network.NetworkStore
@@ -79,6 +83,10 @@ class VlcEngine(context: Context) {
     var subtitleDelayMs by mutableLongStateOf(0L)
         private set
     var queueTitles by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** Live picture adjustments (brightness, contrast, ...). Kept for the whole viewing session. */
+    var colorAdjust by mutableStateOf(ColorAdjust())
         private set
 
     // ---------- Audio mixer state ----------
@@ -142,7 +150,23 @@ class VlcEngine(context: Context) {
     private var currentPfd: ParcelFileDescriptor? = null
     private var softwareFallback = false
 
+    // The picture adjustments need the video on a TextureView, which only draws reliably with
+    // software decoding. In Automatic mode the engine switches to software the first time a value
+    // is changed (not when the menu opens), and goes back to what Automatic would choose when
+    // everything is back to normal.
+    private var colorSheetOpen = false
+    private var colorSoftware = false
+
+    // Seeking: one request at a time, and never two for the same spot
+    private var lastSeekAt = 0L
+    private var lastSeekTarget = -1L
+    private var seekToken = 0
+    private val pendingSeekRunnable = Runnable { runPendingSeek() }
+    private var pendingSeekTarget = -1L
+
     private companion object {
+        /** Shortest time between two seeks. Faster than this and the decoder can't keep up. */
+        const val MIN_SEEK_GAP_MS = 220L
         /** Videos that hardware decoding could not play, for this session (Automatic only). */
         val needsSoftware = HashSet<String>()
     }
@@ -150,6 +174,21 @@ class VlcEngine(context: Context) {
     private var failureStreak = 0
     private var savedVideoTrack = -1
     private var layout: VLCVideoLayout? = null
+    // The video normally uses a SurfaceView. While a picture adjustment is on it uses a
+    // TextureView, the only kind of video surface Android lets us color in real time.
+    private var useTexture = false
+    private var aspectMode = AspectMode.FIT
+
+    // Choices remembered for the video that is opening, applied as soon as its tracks show up
+    private var pendingAudio: VideoSettings? = null
+    private var pendingSubtitle: VideoSettings? = null
+    private var pendingExternalSub: String? = null
+
+    private fun remember(change: (VideoSettings) -> VideoSettings) {
+        if (!Prefs.rememberTracks) return
+        val uri = currentUri ?: return
+        VideoMemory.update(uri, change)
+    }
     private var focusGranted = false
     private var resumeOnFocus = false
     private var ducked = false
@@ -183,6 +222,10 @@ class VlcEngine(context: Context) {
                 if (subtitleDelayMs != 0L) applySubtitleDelay()
                 if (audioDelayMs != 0L) applyAudioDelay()
                 if (eqEnabled) applyEqualizer()
+                pendingExternalSub?.let { path ->
+                    pendingExternalSub = null
+                    runCatching { mediaPlayer.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(File(path)), true) }
+                }
                 refreshTracks()
                 refreshVideoSize()
                 PlaybackBridge.refresh()
@@ -360,6 +403,10 @@ class VlcEngine(context: Context) {
         currentIndex = index
         title = entry.title
         ended = false
+        main.removeCallbacks(pendingSeekRunnable)
+        pendingSeekTarget = -1L
+        lastSeekTarget = -1L
+        seekToken++
         hasStarted = false
         firstFrame = false
         softwareFallback = software
@@ -369,6 +416,21 @@ class VlcEngine(context: Context) {
         subtitleList = emptyList()
         subtitleDelayMs = 0L
         audioDelayMs = 0L
+        pendingAudio = null
+        pendingSubtitle = null
+        pendingExternalSub = null
+        if (Prefs.rememberTracks) {
+            VideoMemory.get(entry.uri)?.let { saved ->
+                subtitleDelayMs = saved.subtitleDelayMs
+                audioDelayMs = saved.audioDelayMs
+                if (saved.audioId != null || saved.audioName != null) pendingAudio = saved
+                if (saved.externalSubtitle != null && File(saved.externalSubtitle).exists()) {
+                    pendingExternalSub = saved.externalSubtitle
+                } else if (saved.subtitleId != null) {
+                    pendingSubtitle = saved
+                }
+            }
+        }
 
         // The previous file stays open until the new media has replaced it. Closing it first
         // can pull the file out from under the decoder and cause read errors.
@@ -403,8 +465,9 @@ class VlcEngine(context: Context) {
         // Decoding acceleration: 0 automatic (hardware, software when it can't play),
         // 1 disable (software only), 2 full (hardware only)
         val automatic = Prefs.decoderMode == 0
+        val colorNeedsSoftware = automatic && colorSoftware && (colorSheetOpen || !colorAdjust.isDefault)
         val useSoftware = software || Prefs.decoderMode == 1 ||
-                (automatic && entry.uri in needsSoftware)
+                (automatic && entry.uri in needsSoftware) || colorNeedsSoftware
         softwareFallback = useSoftware
         when {
             useSoftware -> {
@@ -422,6 +485,13 @@ class VlcEngine(context: Context) {
         if (startMs > 3_000L) {
             media.addOption(":start-time=" + String.format(Locale.US, "%.3f", startMs / 1000.0))
         }
+        // ASS/SSA: libVLC draws them with libass (fonts, colors, positions, karaoke) unless told
+        // to prefer the plain text renderer. This preference list falls back to any other decoder.
+        if (!Prefs.assNative) media.addOption(":codec=subsdec")
+
+        // Move the picture to the surface it needs before the video starts, not while it plays
+        val wantTexture = useSoftware && (colorNeedsSoftware || !colorAdjust.isDefault)
+        if (wantTexture != useTexture && (wantTexture || colorAdjust.isDefault)) switchSurface(wantTexture)
 
         mediaPlayer.setMedia(media)
         media.release()
@@ -435,6 +505,23 @@ class VlcEngine(context: Context) {
     fun reopenCurrent() {
         val pos = if (ended) 0L else position()
         open(currentIndex, pos)
+    }
+
+    /**
+     * Tells the engine the color menu opened or closed. Opening or closing the menu alone never
+     * reopens the video (that blanked the picture for a moment). The switch to software decoding
+     * only happens when a value is really changed, see [updateColorAdjust]. When the menu closes
+     * after everything was put back to normal, the video returns to what Automatic decides.
+     */
+    fun setColorSheetOpen(open: Boolean) {
+        if (released || open == colorSheetOpen) return
+        colorSheetOpen = open
+        if (items.isEmpty() || !hasStarted || Prefs.decoderMode != 0) return
+        if (!open && colorSoftware && colorAdjust.isDefault) {
+            colorSoftware = false
+            // Automatic decides again: hardware unless this video already failed on it
+            reopenCurrent()
+        }
     }
 
     private fun closeQuietly(pfd: ParcelFileDescriptor?) {
@@ -469,8 +556,58 @@ class VlcEngine(context: Context) {
             return
         }
         val length = duration()
-        val target = if (length > 0L) ms.coerceIn(0L, length) else ms.coerceAtLeast(0L)
-        mediaPlayer.setTime(target)
+        // A seek exactly onto the last frame can stall the decoder, so stop just short of it
+        val target = if (length > 0L) ms.coerceIn(0L, (length - 300L).coerceAtLeast(0L))
+        else ms.coerceAtLeast(0L)
+        val now = SystemClock.uptimeMillis()
+        // Seeking again to the spot we just went to makes the decoder flush twice and freeze
+        if (lastSeekTarget >= 0L && kotlin.math.abs(target - lastSeekTarget) < 400L &&
+            now - lastSeekAt < 1_500L) return
+        val wait = MIN_SEEK_GAP_MS - (now - lastSeekAt)
+        if (wait <= 0L) {
+            main.removeCallbacks(pendingSeekRunnable)
+            pendingSeekTarget = -1L
+            performSeek(target)
+        } else {
+            // Too soon after the last one: keep only the newest target and do it a moment later
+            pendingSeekTarget = target
+            main.removeCallbacks(pendingSeekRunnable)
+            main.postDelayed(pendingSeekRunnable, wait)
+        }
+    }
+
+    private fun runPendingSeek() {
+        val target = pendingSeekTarget
+        pendingSeekTarget = -1L
+        if (released || target < 0L) return
+        performSeek(target)
+    }
+
+    private fun performSeek(target: Long) {
+        lastSeekAt = SystemClock.uptimeMillis()
+        lastSeekTarget = target
+        runCatching { mediaPlayer.setTime(target) }
+        watchSeek(target)
+    }
+
+    /**
+     * Some decoders keep showing the old frame after a jump. If the video is playing but the time
+     * hasn't moved a moment later, ask for the same spot once more to restart the decoder.
+     * Network streams are left alone, they may just be buffering.
+     */
+    private fun watchSeek(target: Long) {
+        val token = ++seekToken
+        val scheme = currentUri?.let { Uri.parse(it).scheme }
+        if (scheme != "content" && scheme != "file") return
+        main.postDelayed({
+            if (released || token != seekToken || !isPlaying || ended) return@postDelayed
+            val now = position()
+            if (kotlin.math.abs(now - target) < 250L) {
+                lastSeekAt = SystemClock.uptimeMillis()
+                lastSeekTarget = now
+                runCatching { mediaPlayer.setTime(now + 1L) }
+            }
+        }, 2_000L)
     }
 
     fun position(): Long {
@@ -603,6 +740,52 @@ class VlcEngine(context: Context) {
                 ?.map { TrackItem(it.id, it.name ?: "Subtitle ${it.id}") }
         }.getOrNull().orEmpty()
         subtitleSelected = runCatching { mediaPlayer.spuTrack }.getOrDefault(-1)
+        restoreRemembered()
+    }
+
+    /** Puts back the audio track and subtitle chosen earlier, once the video has listed its tracks. */
+    private fun restoreRemembered() {
+        pendingAudio?.let { saved ->
+            if (audioList.isNotEmpty()) {
+                pendingAudio = null
+                val match = audioList.firstOrNull { it.name == saved.audioName }
+                    ?: audioList.firstOrNull { it.id == saved.audioId }
+                if (match != null && match.id != audioSelected) {
+                    runCatching { mediaPlayer.setAudioTrack(match.id) }
+                    audioSelected = match.id
+                }
+            }
+        }
+        pendingSubtitle?.let { saved ->
+            if (subtitleList.isNotEmpty()) {
+                pendingSubtitle = null
+                val target = if (saved.subtitleId == -1) -1 else {
+                    (subtitleList.firstOrNull { it.name == saved.subtitleName }
+                        ?: subtitleList.firstOrNull { it.id == saved.subtitleId })?.id
+                }
+                if (target != null && target != subtitleSelected) {
+                    runCatching { mediaPlayer.setSpuTrack(target) }
+                    subtitleSelected = target
+                }
+            }
+        }
+    }
+
+    /**
+     * Everything libVLC knows about the streams of the current video, for the Media info sheet.
+     * Call on the main thread; the list is a copy, so it is safe to read anywhere.
+     */
+    fun trackSnapshot(): List<IMedia.Track> {
+        if (released) return emptyList()
+        val media = runCatching { mediaPlayer.media }.getOrNull() ?: return emptyList()
+        return try {
+            val count = media.trackCount
+            (0 until count).mapNotNull { runCatching { media.getTrack(it) }.getOrNull() }
+        } catch (e: Exception) {
+            emptyList()
+        } finally {
+            runCatching { media.release() }
+        }
     }
 
     private fun refreshVideoSize() {
@@ -614,20 +797,28 @@ class VlcEngine(context: Context) {
     }
 
     fun selectAudio(id: Int) {
+        pendingAudio = null
         runCatching { mediaPlayer.setAudioTrack(id) }
         refreshTracks()
+        val name = audioList.firstOrNull { it.id == id }?.name
+        remember { it.copy(audioId = id, audioName = name) }
     }
 
     /** Pass -1 to turn subtitles off. */
     fun selectSubtitle(id: Int) {
+        pendingSubtitle = null
+        pendingExternalSub = null
         runCatching { mediaPlayer.setSpuTrack(id) }
         refreshTracks()
+        val name = subtitleList.firstOrNull { it.id == id }?.name
+        remember { it.copy(subtitleId = id, subtitleName = name, externalSubtitle = null) }
     }
 
     /** Shifts subtitle timing. Positive values show subtitles later, negative values earlier. */
     fun setSubtitleDelay(ms: Long) {
         subtitleDelayMs = ms.coerceIn(-MAX_SUBTITLE_DELAY_MS, MAX_SUBTITLE_DELAY_MS)
         applySubtitleDelay()
+        remember { it.copy(subtitleDelayMs = subtitleDelayMs) }
     }
 
     private fun applySubtitleDelay() {
@@ -635,9 +826,29 @@ class VlcEngine(context: Context) {
         runCatching { mediaPlayer.setSpuDelay(subtitleDelayMs * 1000L) }
     }
 
-    fun addSubtitle(uri: Uri): Boolean =
-        runCatching { mediaPlayer.addSlave(IMedia.Slave.Type.Subtitle, uri, true) }
+    fun addSubtitle(uri: Uri): Boolean {
+        val added = runCatching { mediaPlayer.addSlave(IMedia.Slave.Type.Subtitle, uri, true) }
             .getOrDefault(false)
+        if (added) {
+            // This subtitle is now the one on screen, so it replaces any remembered track choice
+            pendingSubtitle = null
+            pendingExternalSub = null
+            val file = uri.path?.takeIf { uri.scheme == "file" }?.let { File(it) }
+            val uriKey = currentUri
+            if (file != null && uriKey != null && Prefs.rememberTracks) {
+                VideoMemory.keepSubtitle(uriKey, file)?.let { kept ->
+                    remember { it.copy(externalSubtitle = kept, subtitleId = null, subtitleName = null) }
+                }
+            }
+        }
+        return added
+    }
+
+    /** The aspect saved for the current video, if any. */
+    fun rememberedAspect(uri: String?): Int? =
+        if (uri != null && Prefs.rememberTracks) VideoMemory.get(uri)?.aspect else null
+
+    fun rememberAspect(ordinal: Int) = remember { it.copy(aspect = ordinal) }
 
     // ---------- Audio mixer ----------
 
@@ -706,7 +917,10 @@ class VlcEngine(context: Context) {
                 // libVLC copies the settings, and this libVLC version has no release() on
                 // Equalizer (its native memory is freed when the object is garbage collected)
                 val eq = MediaPlayer.Equalizer.create()
-                eq.preAmp = eqPreamp
+                // Boosted bands can push the sound past full scale, which is heard as harsh,
+                // crackly distortion. Pull the whole signal down by the biggest boost.
+                val headroom = (eqBands.maxOrNull() ?: 0f).coerceAtLeast(0f)
+                eq.preAmp = (eqPreamp - headroom).coerceIn(-EQ_MAX_DB, EQ_MAX_DB)
                 eqBands.forEachIndexed { i, db -> eq.setAmp(i, db) }
                 mediaPlayer.setEqualizer(eq)
             }
@@ -717,6 +931,7 @@ class VlcEngine(context: Context) {
     fun setAudioDelay(ms: Long) {
         audioDelayMs = ms.coerceIn(-MAX_AUDIO_DELAY_MS, MAX_AUDIO_DELAY_MS)
         applyAudioDelay()
+        remember { it.copy(audioDelayMs = audioDelayMs) }
     }
 
     private fun applyAudioDelay() {
@@ -737,12 +952,59 @@ class VlcEngine(context: Context) {
         if (released) return
         runCatching {
             if (!mediaPlayer.vlcVout.areViewsAttached()) {
-                mediaPlayer.attachViews(videoLayout, null, true, false)
+                mediaPlayer.attachViews(videoLayout, null, true, useTexture)
             }
+        }
+        if (useTexture) VideoFx.apply(videoLayout, colorAdjust)
+    }
+
+    // ---------- Picture adjustments ----------
+
+    /** Applies new picture adjustments at once. The first one moves the video to a TextureView. */
+    fun updateColorAdjust(value: ColorAdjust) {
+        if (released) return
+        colorAdjust = value
+        if (value.isDefault && !useTexture) return
+        // A hardware-decoded picture goes black when it moves to a TextureView, so in Automatic
+        // mode the video is reopened with software decoding first (it also switches the surface)
+        if (!value.isDefault && Prefs.decoderMode == 0 && !softwareFallback && items.isNotEmpty()) {
+            colorSoftware = true
+            reopenCurrent()
+            return
+        }
+        if (!useTexture) {
+            switchSurface(true)
+        } else {
+            layout?.let { VideoFx.apply(it, value) }
         }
     }
 
+    /** Back to the original picture, and back to the lighter SurfaceView. */
+    fun resetColorAdjust() {
+        if (released) return
+        colorAdjust = ColorAdjust()
+        if (useTexture) switchSurface(false)
+    }
+
+    private fun switchSurface(texture: Boolean) {
+        val view = layout ?: return
+        if (released || texture == useTexture) return
+        useTexture = texture
+        runCatching {
+            mediaPlayer.detachViews()
+            VideoFx.showSurface(view, texture)
+            mediaPlayer.attachViews(view, null, true, texture)
+        }
+        setAspect(aspectMode)
+        VideoFx.apply(view, if (texture) colorAdjust else ColorAdjust())
+        // A paused picture is gone after the switch: seeking to the same spot draws it again
+        main.postDelayed({
+            if (!released && !isPlaying && hasStarted) seekTo(position())
+        }, 300L)
+    }
+
     fun setAspect(mode: AspectMode) {
+        aspectMode = mode
         runCatching {
             mediaPlayer.setVideoScale(
                 when (mode) {
@@ -769,11 +1031,12 @@ class VlcEngine(context: Context) {
         if (released) return
         runCatching {
             if (!mediaPlayer.vlcVout.areViewsAttached()) {
-                mediaPlayer.attachViews(view, null, true, false)
+                mediaPlayer.attachViews(view, null, true, useTexture)
             }
             if (savedVideoTrack >= 0) mediaPlayer.setVideoTrack(savedVideoTrack)
             savedVideoTrack = -1
         }
+        if (useTexture) VideoFx.apply(view, colorAdjust)
     }
 
     // ---------- Audio focus ----------

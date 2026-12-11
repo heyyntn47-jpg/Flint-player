@@ -5,7 +5,6 @@ package com.flint.player.playlists
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -33,6 +32,7 @@ import com.flint.player.data.FlintData
 import com.flint.player.data.MediaEntry
 import com.flint.player.data.Playlist
 import com.flint.player.library.Thumbnail
+import com.flint.player.library.VideoCollage
 import com.flint.player.library.formatDuration
 import com.flint.player.ui.EmptyPlaceholder
 import com.flint.player.ui.ExpressiveButton
@@ -133,8 +133,6 @@ private fun PlaylistList(
 @Composable
 private fun PlaylistRow(playlist: Playlist, shape: Shape, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val first = playlist.items.firstOrNull()
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -143,25 +141,12 @@ private fun PlaylistRow(playlist: Playlist, shape: Shape, onClick: () -> Unit) {
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val coverModifier = Modifier
-            .width(104.dp)
-            .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(16.dp))
-
-        if (first != null) {
-            Thumbnail(uri = Uri.parse(first.uri), modifier = coverModifier)
-        } else {
-            Box(
-                modifier = coverModifier.background(scheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
-                    contentDescription = null,
-                    tint = scheme.onPrimaryContainer
-                )
-            }
-        }
+        VideoCollage(
+            uris = playlist.items.map { it.uri },
+            fallback = Icons.AutoMirrored.Filled.PlaylistPlay,
+            modifier = Modifier.size(64.dp),
+            shape = RoundedCornerShape(16.dp)
+        )
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(

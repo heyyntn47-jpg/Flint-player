@@ -3,8 +3,9 @@
 
 package com.flint.player.player
 
+import com.flint.player.ui.pressItem
+import com.flint.player.ui.ExpressiveLoader
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -12,7 +13,6 @@ import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.outlined.CastConnected
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,7 +25,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,8 +37,9 @@ fun CastSheet(engine: VlcEngine) {
     val haptics = LocalHapticFeedback.current
 
     // Look for devices only while this page is open
-    DisposableEffect(engine) {
-        engine.startCastScan()
+    val lanAllowed = com.flint.player.util.rememberLocalNetworkAccess()
+    DisposableEffect(engine, lanAllowed) {
+        if (lanAllowed) engine.startCastScan()
         onDispose { engine.stopCastScan() }
     }
 
@@ -75,11 +75,7 @@ fun CastSheet(engine: VlcEngine) {
     Spacer(Modifier.height(12.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (engine.castScanning) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 2.dp,
-                color = scheme.primary
-            )
+            ExpressiveLoader(size = 24.dp, color = scheme.primary)
             Spacer(Modifier.width(10.dp))
         }
         Text(
@@ -107,9 +103,11 @@ private fun CastRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(if (selected) scheme.primaryContainer else scheme.surfaceContainerHighest)
-            .clickable(role = Role.Button, onClick = onClick)
+            .pressItem(
+                shape = shape,
+                container = if (selected) scheme.primaryContainer else scheme.surfaceContainerHighest,
+                onClick = onClick
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

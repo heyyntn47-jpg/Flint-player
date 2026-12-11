@@ -30,7 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.flint.player.R
-import com.flint.player.ui.glassStroke
 import com.flint.player.ui.ExpressiveDialog
 import com.flint.player.ui.pressItem
 
@@ -49,9 +48,11 @@ object AppInfo {
 
     class Library(val name: String, val version: String, val license: String)
 
-    /** One line per library. Keep in sync with app/build.gradle.kts and licenses/FONTS.md. */
+    /** One line per library, direct ones first. Keep in sync with app/build.gradle.kts. */
     val libraries = listOf(
         Library("libVLC", "3.7.6", "LGPL 2.1"),
+        Library("OkHttp", "4.12.0", "Apache 2.0"),
+        Library("Okio", "with OkHttp", "Apache 2.0"),
         Library("Jetpack Compose UI", "1.12.1", "Apache 2.0"),
         Library("Jetpack Compose Foundation", "1.12.1", "Apache 2.0"),
         Library("Material 3 for Compose", "1.5.0-rc01", "Apache 2.0"),
@@ -60,8 +61,10 @@ object AppInfo {
         Library("Navigation Compose", "2.10.2", "Apache 2.0"),
         Library("Material Kolor", "5.0.0", "MIT"),
         Library("ProfileInstaller", "1.4.1", "Apache 2.0"),
-        Library("Kotlin Coroutines", "bundled", "Apache 2.0"),
-        Library("Inter (font)", "bundled", "SIL OFL 1.1"),
+        Library("AndroidX Core and Lifecycle", "with Compose", "Apache 2.0"),
+        Library("Kotlin Standard Library", "2.4.20", "Apache 2.0"),
+        Library("Kotlin Coroutines", "with Compose", "Apache 2.0"),
+        Library("Inter and Inter Display (fonts)", "bundled", "SIL OFL 1.1"),
         Library("Poppins (font)", "bundled", "SIL OFL 1.1")
     )
 }
@@ -79,7 +82,6 @@ internal fun AboutCard(version: String, onLibraries: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 1.dp)
             .clip(RoundedCornerShape(36.dp))
             .background(scheme.surfaceContainer)
-            .glassStroke(RoundedCornerShape(36.dp))
             .padding(horizontal = 20.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

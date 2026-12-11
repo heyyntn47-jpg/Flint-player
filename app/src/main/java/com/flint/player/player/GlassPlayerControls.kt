@@ -15,11 +15,9 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,8 +29,9 @@ import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material.icons.outlined.CastConnected
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOne
@@ -54,7 +53,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
@@ -71,13 +69,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flint.player.data.Prefs
 import com.flint.player.ui.MiddleEllipsisText
+import com.flint.player.ui.notchPadding
 
 // Neutral, see-through controls. The theme color is not used on any button: it only shows
 // on the seekbar and on the volume / brightness sliders.
@@ -223,6 +221,7 @@ fun GlassPlayerControls(
     castName: String?,
     pipSupported: Boolean,
     sleepActive: Boolean,
+    colorActive: Boolean,
     onBack: () -> Unit,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
@@ -242,6 +241,8 @@ fun GlassPlayerControls(
     onSleep: () -> Unit,
     onCast: () -> Unit,
     onMixer: () -> Unit,
+    onColor: () -> Unit,
+    onInfo: () -> Unit,
     onBackgroundPlay: () -> Unit,
     onDecoder: () -> Unit,
     onPip: () -> Unit,
@@ -254,9 +255,9 @@ fun GlassPlayerControls(
         // shrink to whatever the screen width allows, so a narrow portrait phone still fits
         // everything, playlist buttons included. Wide screens get full-size buttons.
         val leftCount = 5 + if (isPlaylist) 1 else 0     // speed, repeat, A-B, sleep, background (+ shuffle)
-        val rightCount = 4 + if (pipSupported) 1 else 0  // aspect, rotation, screenshot, lock (+ pop-out)
+        val rightCount = 5 + if (pipSupported) 1 else 0  // aspect, color, rotation, screenshot, lock (+ pop-out)
         val bottomCount = leftCount + rightCount
-        val topCount = 4 + if (isPlaylist) 1 else 0      // audio, subtitles, cast, mixer (+ queue)
+        val topCount = 5 + if (isPlaylist) 1 else 0      // audio, subtitles, cast, mixer, media info (+ queue)
         // Portrait gets the stacked layout; landscape keeps one row, whatever the screen width
         val compact = maxHeight > maxWidth
         // Top: screen padding, back button, a little room for the title, the decoder badge
@@ -290,7 +291,7 @@ fun GlassPlayerControls(
                                 listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent)
                             )
                         )
-                        .displayCutoutPadding()
+                        .notchPadding()
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -320,6 +321,7 @@ fun GlassPlayerControls(
                             "Cast", onCast, active = castName != null
                         )
                         GlassTool(Icons.Outlined.Tune, "Mixer", onMixer)
+                        GlassTool(Icons.Outlined.Info, "Media info", onInfo)
                         if (isPlaylist) {
                             GlassTool(Icons.AutoMirrored.Outlined.PlaylistPlay, "Queue", onQueue)
                         }
@@ -393,7 +395,7 @@ fun GlassPlayerControls(
                                 listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f))
                             )
                         )
-                        .displayCutoutPadding()
+                        .notchPadding()
                         .padding(start = 12.dp, end = 12.dp, top = 24.dp, bottom = 10.dp)
                 ) {
                     // Playback tools first, then screen tools
@@ -429,6 +431,7 @@ fun GlassPlayerControls(
                                 active = aspect != AspectMode.FIT
                             )
                         }
+                        add { GlassTool(Icons.Outlined.Palette, "Picture colors", onColor, active = colorActive) }
                         add {
                             GlassTool(
                                 icon = when (orientation) {

@@ -5,11 +5,19 @@ package com.flint.player.network
 
 import java.net.URLEncoder
 
-enum class NetProtocol(val scheme: String, val label: String, val defaultPort: Int) {
+enum class NetProtocol(
+    val scheme: String,
+    val label: String,
+    val defaultPort: Int,
+    val isWebDav: Boolean = false
+) {
     SMB("smb", "SMB", 445),
     FTP("ftp", "FTP", 21),
     SFTP("sftp", "SFTP", 22),
-    NFS("nfs", "NFS", 2049)
+    NFS("nfs", "NFS", 2049),
+    // WebDAV is plain http(s) with extra folder-listing requests, so files play as normal links
+    WEBDAV("http", "WebDAV", 80, true),
+    WEBDAVS("https", "WebDAV (HTTPS)", 443, true)
 }
 
 /** A saved network server. [port] 0 means the protocol's default port. */
@@ -117,6 +125,8 @@ object NetworkAuth {
             }
             // NFS has no login of its own; access is decided by the server's export rules
             NetProtocol.NFS -> {}
+            // WebDAV takes its login from the url itself (user:password@host)
+            NetProtocol.WEBDAV, NetProtocol.WEBDAVS -> {}
         }
         return result
     }

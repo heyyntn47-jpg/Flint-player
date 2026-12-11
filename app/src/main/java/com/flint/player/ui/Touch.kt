@@ -3,6 +3,8 @@
 
 package com.flint.player.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Box
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
@@ -23,13 +25,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Density
-import com.flint.player.data.Prefs
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -67,8 +66,6 @@ fun Modifier.pressItem(
     val interaction = remember { MutableInteractionSource() }
     val haptics = LocalHapticFeedback.current
     val accent = MaterialTheme.colorScheme.primary
-    // Glass style: thin light border around every card (transparent in the Material style)
-    val stroke = if (Prefs.glassUi) MaterialTheme.colorScheme.outlineVariant else Color.Transparent
 
     val press = remember { Animatable(0f) }
     val wave = remember { Animatable(0f) }
@@ -125,16 +122,6 @@ fun Modifier.pressItem(
             if (p > 0.001f) {
                 drawRect(accent.copy(alpha = (0.08f * p).coerceIn(0f, 1f)))
             }
-            if (stroke.alpha > 0f) {
-                // Follows the card's corners while they swell. Drawn twice as wide because
-                // the clip cuts off the outer half.
-                drawOutline(
-                    outline = morphed(shape, p, pressedRadius.toPx(), size, this)
-                        .createOutline(size, layoutDirection, this),
-                    color = stroke,
-                    style = Stroke(width = 2.dp.toPx())
-                )
-            }
             val a = waveAlpha.value
             if (a > 0.001f) {
                 drawCircle(
@@ -144,4 +131,26 @@ fun Modifier.pressItem(
                 )
             }
         }
+}
+
+/**
+ * A card that squishes and swells its corners while pressed (same behavior as list rows),
+ * for places that used a plain Material Surface with a ripple.
+ */
+@Composable
+fun PressCard(
+    onClick: () -> Unit,
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .pressItem(
+                shape = shape,
+                container = MaterialTheme.colorScheme.surfaceContainer,
+                onClick = onClick
+            )
+    ) { content() }
 }

@@ -21,8 +21,8 @@ import kotlin.concurrent.thread
 class NetEntry(val name: String, val url: String, val isDirectory: Boolean)
 
 /**
- * Lists the folders and videos on an SMB / FTP / SFTP server using libVLC's own browser, so
- * every protocol libVLC can read works here without extra code.
+ * Lists the folders and videos on an SMB / FTP / SFTP / NFS server using libVLC's own browser,
+ * and on a WebDAV server using PROPFIND requests.
  */
 @Stable
 class NetworkBrowser(context: Context) {
@@ -60,6 +60,10 @@ class NetworkBrowser(context: Context) {
         entries = emptyList()
         found.clear()
         cancelTimeout()
+        if (server != null && server.protocol.isWebDav) {
+            browseDav(url, server, gen)
+            return
+        }
         thread(name = "flint-net-browse") {
             val vlc = runCatching {
                 synchronized(lock) {
@@ -72,6 +76,19 @@ class NetworkBrowser(context: Context) {
                 return@thread
             }
             main.post { if (gen == generation && !released) start(vlc, url, server, gen) }
+        }
+    }
+
+    /** WebDAV has no libVLC folder browser, so the folder is listed with a PROPFIND request. */
+    private fun browseDav(url: String, server: NetworkServer, gen: Int) {
+        stopBrowser()
+        thread(name = "flint-net-dav") {
+            val items = WebDavClient.list(url, server)
+            main.post {
+                if (gen != generation || released) return@post
+                items?.forEach { add(it.url, it.isDirectory, null) }
+                finish(gen)
+            }
         }
     }
 

@@ -3,6 +3,10 @@
 
 package com.flint.player.network
 
+import com.flint.player.ui.PressCard
+import com.flint.player.ui.ExpressiveTextField
+import com.flint.player.ui.ExpressiveLoader
+import com.flint.player.ui.ExpressiveButton
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -34,13 +38,8 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -54,10 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.flint.player.ui.glassBorder
+import com.flint.player.util.rememberLocalNetworkAccess
 import com.flint.player.ui.EmptyPlaceholder
 import com.flint.player.ui.ExpressiveChip
 import com.flint.player.ui.ExpressiveDialog
@@ -74,7 +72,7 @@ private data class Target(
 )
 
 /**
- * Saved SMB / FTP / SFTP / NFS servers, shares found on the local network (including UPnP / DLNA),
+ * Saved SMB / FTP / SFTP / NFS / WebDAV servers, shares found on the local network (including UPnP / DLNA),
  * and a folder browser for whichever one is open. [onBrowsingChange] tells the parent when a
  * folder is showing, so it can leave the back button to this screen.
  */
@@ -83,12 +81,16 @@ fun NetworkTab(onOpenVideo: (Uri) -> Unit, onBrowsingChange: (Boolean) -> Unit =
     val context = LocalContext.current
     val browser = remember { NetworkBrowser(context.applicationContext) }
     val discovery = remember { NetworkDiscovery(context.applicationContext) }
+    // Android 17 and newer ask before the app may look at the local network
+    val lanAllowed = rememberLocalNetworkAccess()
     DisposableEffect(Unit) {
-        discovery.scan()
         onDispose {
             browser.release()
             discovery.release()
         }
+    }
+    LaunchedEffect(lanAllowed) {
+        if (lanAllowed) discovery.scan()
     }
 
     var target by remember { mutableStateOf<Target?>(null) }
@@ -122,6 +124,7 @@ fun NetworkTab(onOpenVideo: (Uri) -> Unit, onBrowsingChange: (Boolean) -> Unit =
         ServerList(
             servers = NetworkStore.servers,
             discovery = discovery,
+            lanAllowed = lanAllowed,
             onOpen = { s ->
                 target = Target(s.name.ifBlank { s.host }, "${s.protocol.label} · ${s.host}", s, false)
                 stack = listOf(NetworkAuth.baseUrl(s))
@@ -209,12 +212,7 @@ private fun ServerRow(
     onClick: () -> Unit,
     actions: @Composable () -> Unit = {}
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = glassBorder()
-    ) {
+    PressCard(onClick = onClick, shape = RoundedCornerShape(20.dp)) {
         Row(
             modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -245,6 +243,7 @@ private fun ServerRow(
 private fun ServerList(
     servers: List<NetworkServer>,
     discovery: NetworkDiscovery,
+    lanAllowed: Boolean,
     onOpen: (NetworkServer) -> Unit,
     onOpenShare: (DiscoveredShare) -> Unit,
     onRescan: () -> Unit,
@@ -258,11 +257,12 @@ private fun ServerList(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item(key = "add") {
-            Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Add server (SMB, FTP, SFTP, NFS)")
-            }
+            ExpressiveButton(
+                text = "Add server (SMB, FTP, SFTP, NFS, WebDAV)",
+                onClick = onAdd,
+                icon = Icons.Filled.Add,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
         if (servers.isNotEmpty()) {
             item(key = "saved-header") { SectionHeader("Saved servers") }
@@ -289,22 +289,26 @@ private fun ServerList(
         item(key = "nearby-header") {
             SectionHeader("On your network") {
                 if (discovery.scanning) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp).padding(end = 0.dp), strokeWidth = 2.dp)
+                    ExpressiveLoader(size = 28.dp)
                     Spacer(Modifier.width(12.dp))
                 } else {
-                    TextButton(onClick = onRescan) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Scan again")
-                    }
+                    ExpressiveButton(
+                        text = "Scan again",
+                        onClick = onRescan,
+                        icon = Icons.Filled.Refresh,
+                        plain = true
+                    )
                 }
             }
         }
         if (discovery.shares.isEmpty()) {
             item(key = "nearby-empty") {
                 Text(
-                    text = if (discovery.scanning) "Looking for SMB, NFS, FTP and UPnP / DLNA servers…"
-                    else "Nothing found. Check that the phone is on the same Wi-Fi as the server.",
+                    text = when {
+                        !lanAllowed -> "Allow \"Local network\" access for this app in the phone's app settings to find servers."
+                        discovery.scanning -> "Looking for SMB, NFS, FTP and UPnP / DLNA servers…"
+                        else -> "Nothing found. Check that the phone is on the same Wi-Fi as the server."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
@@ -365,14 +369,14 @@ private fun FolderList(
         val entries = browser.entries
         when {
             browser.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                ExpressiveLoader()
             }
             browser.emptyOrUnreachable -> EmptyPlaceholder(
                 icon = Icons.Filled.Folder,
                 title = "Nothing to show",
                 subtitle = "This folder has no videos, or the server didn't answer. " +
                     "Check the address, login and that the phone is on the same network.",
-                action = { Button(onClick = onRetry) { Text("Try again") } }
+                action = { ExpressiveButton(text = "Try again", onClick = onRetry) }
             )
             else -> LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -380,12 +384,7 @@ private fun FolderList(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(entries, key = { it.url }) { entry ->
-                    Surface(
-                        onClick = { if (entry.isDirectory) onFolder(entry) else onVideo(entry) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = glassBorder()
-                    ) {
+                    PressCard(onClick = { if (entry.isDirectory) onFolder(entry) else onVideo(entry) }, shape = RoundedCornerShape(16.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -427,8 +426,13 @@ private fun ServerEditor(
 
     val cleanHost = host.trim()
         .removePrefix("smb://").removePrefix("ftp://").removePrefix("sftp://").removePrefix("nfs://")
+        .removePrefix("http://").removePrefix("https://")
         .trim('/')
-    val valid = cleanHost.isNotEmpty() && !cleanHost.contains(' ')
+    val secureTyped = host.trim().startsWith("https://", ignoreCase = true)
+    // For WebDAV a pasted address like nas.local/dav/movies splits into host and folder
+    val hostOnly = if (protocol.isWebDav) cleanHost.substringBefore('/') else cleanHost
+    val hostFolder = if (protocol.isWebDav) cleanHost.substringAfter('/', "") else ""
+    val valid = hostOnly.isNotEmpty() && !cleanHost.contains(' ')
 
     ExpressiveDialog(
         title = if (existing == null) "Add server" else "Edit server",
@@ -440,10 +444,10 @@ private fun ServerEditor(
                 NetworkServer(
                     id = existing?.id ?: UUID.randomUUID().toString(),
                     name = name.trim(),
-                    protocol = protocol,
-                    host = cleanHost,
+                    protocol = if (protocol.isWebDav && secureTyped) NetProtocol.WEBDAVS else protocol,
+                    host = hostOnly,
                     port = port.trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 0,
-                    path = path.trim(),
+                    path = listOf(hostFolder, path.trim()).filter { it.isNotEmpty() }.joinToString("/"),
                     username = user.trim(),
                     password = pass
                 )
@@ -454,7 +458,10 @@ private fun ServerEditor(
             modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 NetProtocol.entries.forEach { p ->
                     ExpressiveChip(label = p.label, selected = protocol == p, onClick = { protocol = p })
                 }
@@ -466,6 +473,7 @@ private fun ServerEditor(
                 when (protocol) {
                     NetProtocol.SMB -> "Share and folder, e.g. Movies/Action"
                     NetProtocol.NFS -> "Export path, e.g. volume1/video"
+                    NetProtocol.WEBDAV, NetProtocol.WEBDAVS -> "Folder, e.g. remote.php/dav/files/me"
                     else -> "Folder (optional)"
                 },
                 path,
@@ -491,14 +499,11 @@ private fun Field(
     hidden: Boolean = false,
     onChange: (String) -> Unit
 ) {
-    OutlinedTextField(
+    ExpressiveTextField(
         value = value,
         onValueChange = onChange,
-        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-        visualTransformation = if (hidden) PasswordVisualTransformation()
-        else androidx.compose.ui.text.input.VisualTransformation.None,
-        modifier = Modifier.fillMaxWidth()
+        label = label,
+        keyboardType = keyboard,
+        hidden = hidden
     )
 }

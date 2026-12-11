@@ -16,7 +16,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # lets the tag build attach APKs to a GitHub Release
+      contents: write   # lets the build create GitHub Releases
+    env:
+      # Pull requests (and forks) never get repository secrets, so they never publish
+      CAN_PUBLISH: ${{ github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -26,6 +29,8 @@ jobs:
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
 
       - name: Make wrapper executable
         run: chmod +x gradlew
@@ -33,20 +38,26 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
+      # The release is only made when all four secrets exist:
+      # KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
       - name: Restore signing key
         id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > flint-release.jks
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::KEYSTORE_BASE64 secret not set. The APKs are signed with a throwaway debug key and can't update an installed release."
+            echo "::warning::Signing secrets are missing. The APKs are signed with a throwaway debug key and only go to the debug-latest pre-release."
           fi
 
-      # One APK per CPU architecture, plus a universal one (see `splits` in app/build.gradle.kts)
+      # One APK per CPU architecture: armeabi-v7a (ARMv7) and arm64-v8a (ARMv8).
+      # See `splits` in app/build.gradle.kts
       - name: Build release APKs
         env:
           FLINT_KEYSTORE_FILE: flint-release.jks
@@ -61,64 +72,75 @@ jobs:
           SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           set -e
-          mkdir -p dist
+          mkdir -p dist zips
           VERSION=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
           SUFFIX=""
           if [ "$SIGNED" != "true" ]; then SUFFIX="-DEBUG-SIGNED-do-not-distribute"; fi
-          echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           for apk in app/build/outputs/apk/release/*.apk; do
             abi=$(basename "$apk" .apk | sed -E 's/^app-//; s/-release(-unsigned)?$//')
             name="Flint-${VERSION}-${abi}${SUFFIX}.apk"
             cp "$apk" "dist/${name}"
-            # A folder per architecture, so each one can be uploaded as its own download
-            mkdir -p "by-abi/${abi}"
-            cp "$apk" "by-abi/${abi}/${name}"
+            # Unsigned (debug-key) builds only: maximum-compression zip for the rolling pre-release
+            if [ "$SIGNED" != "true" ]; then zip -9 -j "zips/${name%.apk}.zip" "$apk"; fi
           done
-          if [ -z "$(ls dist)" ]; then echo "::error::No APKs were produced"; exit 1; fi
-          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
-          ls -l dist
+          if [ "$(ls dist/*.apk | wc -l)" -ne 2 ]; then
+            echo "::error::Expected 2 APKs (armeabi-v7a and arm64-v8a)"; ls -l dist; exit 1
+          fi
+          ls -l dist zips
+          # Show the sizes in the log (informational only, never fails the build)
+          for apk in dist/*.apk; do
+            echo "$(basename "$apk"): $(du -h "$apk" | cut -f1)"
+          done
 
-      # One download per architecture (GitHub wraps every artifact in a zip, so a single upload
-      # would put all APKs in one zip). Tagged releases below attach the plain .apk files.
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Flint-arm64-v8a${{ steps.collect.outputs.suffix }}
-          path: by-abi/arm64-v8a/*.apk
-          if-no-files-found: error
+      # A tag like v1.2 must match versionName, or the release would be mislabeled
+      - name: Check tag matches version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          if [ "${GITHUB_REF_NAME#v}" != "${{ steps.collect.outputs.version }}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match versionName ${{ steps.collect.outputs.version }}"
+            exit 1
+          fi
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Flint-armeabi-v7a${{ steps.collect.outputs.suffix }}
-          path: by-abi/armeabi-v7a/*.apk
-          if-no-files-found: error
+      # Builds go to GitHub Releases, not to Actions artifacts: artifacts count against a small
+      # storage quota that fills up and then fails the whole build.
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Flint-x86_64${{ steps.collect.outputs.suffix }}
-          path: by-abi/x86_64/*.apk
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Flint-x86${{ steps.collect.outputs.suffix }}
-          path: by-abi/x86/*.apk
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Flint-universal${{ steps.collect.outputs.suffix }}
-          path: by-abi/universal/*.apk
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Flint-checksums${{ steps.collect.outputs.suffix }}
-          path: dist/SHA256SUMS.txt
-
-      # Only a properly signed build is published. Push a tag like v1.0.1 to make a release.
+      # Tag v* with signing secrets: a normal versioned release with both APKs
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') && steps.signing.outputs.signed == 'true'
+        if: env.CAN_PUBLISH == 'true' && startsWith(github.ref, 'refs/tags/v') && steps.signing.outputs.signed == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*
+          name: Flint ${{ steps.collect.outputs.version }}
+          files: dist/*.apk
           generate_release_notes: true
+          fail_on_unmatched_files: true
+
+      # Push to main or manual run with signing secrets: one rolling release called "latest".
+      # It is deleted and recreated so its tag always points at the newest commit
+      # (editing an existing release would leave the tag on an old commit).
+      - name: Update rolling latest release
+        if: env.CAN_PUBLISH == 'true' && !startsWith(github.ref, 'refs/tags/v') && steps.signing.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.collect.outputs.version }}
+        run: |
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest dist/*.apk \
+            --target "$GITHUB_SHA" \
+            --title "Latest build v${VERSION}" \
+            --notes "Automatic build of commit ${GITHUB_SHA::7}. Signed with the release key."
+
+      # Push to main or manual run WITHOUT signing secrets: the rolling "debug-latest" pre-release
+      # with a zip of each debug-signed APK. Recreated each time so its tag follows the newest commit.
+      - name: Update rolling debug pre-release
+        if: env.CAN_PUBLISH == 'true' && !startsWith(github.ref, 'refs/tags/v') && steps.signing.outputs.signed != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.collect.outputs.version }}
+        run: |
+          gh release delete debug-latest --cleanup-tag --yes || true
+          gh release create debug-latest zips/*.zip \
+            --target "$GITHUB_SHA" \
+            --title "Latest build v${VERSION}" \
+            --notes "Automatic debug-signed build of commit ${GITHUB_SHA::7}. Not signed with the release key: it cannot update an installed release build. Add the signing secrets to get proper releases." \
+            --prerelease

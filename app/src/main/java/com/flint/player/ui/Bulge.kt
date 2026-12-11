@@ -31,6 +31,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+/** True while the list is stretched or bouncing, so measurements taken then can be ignored. */
+val LocalBulgeStretched = compositionLocalOf<() -> Boolean> { { false } }
+
 private class BulgeState(
     private val scope: CoroutineScope,
     private val maxPx: Float,
@@ -39,6 +42,8 @@ private class BulgeState(
     var offset by mutableFloatStateOf(0f)
 
     private var springJob: Job? = null
+
+    val animating: Boolean get() = springJob != null
 
     private fun stopSpring() {
         springJob?.cancel()
@@ -144,7 +149,11 @@ fun BulgeContainerImpl(
         BulgeState(scope, maxPx) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
     }
 
-    CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+    val stretched = remember(state) { { state.offset != 0f || state.animating } }
+    CompositionLocalProvider(
+        LocalOverscrollConfiguration provides null,
+        LocalBulgeStretched provides stretched
+    ) {
         Box(
             modifier = modifier
                 .nestedScroll(state.connection)
